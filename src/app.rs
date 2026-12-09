@@ -1,11 +1,15 @@
 use std::path::Path;
+use std::sync::mpsc::{self, TryRecvError};
+use std::thread;
+use std::time::Duration;
 
 use eframe::egui::{self, Align, Color32, FontId, Layout, RichText, Sense, Stroke, Vec2};
 
 use crate::config;
+use crate::covers;
 use crate::db::Database;
 use crate::form::{format_price, formats_for, Form};
-use crate::models::{Category, Item, Status};
+use crate::models::{Category, Item, ItemData, Status};
 
 // Palette: pure black background (OLED), muted accents.
 const GREEN: Color32 = Color32::from_rgb(95, 170, 125);
@@ -23,6 +27,20 @@ const STATUS_W: f32 = 150.0;
 const PRICE_W: f32 = 170.0;
 const GAP: f32 = 18.0;
 const ROW_MARGIN: f32 = 10.0;
+// Grid card cover sizes.
+const GRID_MUSIC: Vec2 = Vec2::new(200.0, 200.0);
+const GRID_MOVIE: Vec2 = Vec2::new(170.0, 255.0);
+
+/// One-pixel outline. The explicit f32 avoids the float literal fallback warning.
+fn outline(color: Color32) -> Stroke {
+    Stroke::new(1.0_f32, color)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ViewMode {
+    List,
+    Grid,
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum StatusFilter {
@@ -54,12 +72,20 @@ struct Row {
     cover_uri: Option<String>,
 }
 
+/// A save waiting for a cover download that runs in a background thread.
+struct Pending {
+    rx: mpsc::Receiver<Result<String, String>>,
+    data: ItemData,
+}
+
 pub struct LibraryApp {
     db: Option<Database>,
     rows: Vec<Row>,
     tab: Category,
     filter: StatusFilter,
+    view: ViewMode,
     form: Option<Form>,
+    pending: Option<Pending>,
     error: Option<String>,
 }
 
@@ -77,7 +103,9 @@ impl LibraryApp {
             rows: Vec::new(),
             tab: Category::Music,
             filter: StatusFilter::All,
+            view: ViewMode::List,
             form: None,
+            pending: None,
             error,
         };
         app.reload();
@@ -95,8 +123,9 @@ impl LibraryApp {
                             .data
                             .cover_path
                             .as_deref()
+                            .map(config::resolve_cover)
                             .filter(|p| Path::new(p).is_file())
-                            .map(|p| format!("file://{p}"));
+                            .map(|p| format!("file://{}", p.display()));
                         Row { item, cover_uri }
                     })
                     .collect();
@@ -118,13 +147,14 @@ impl LibraryApp {
                     .color(if selected { Color32::WHITE } else { TEXT_DIM });
                 let btn = egui::Button::new(text)
                     .fill(if selected { Color32::from_gray(26) } else { Color32::BLACK })
-                    .stroke(Stroke::new(1.0, if selected { ACCENT } else { ROW_STROKE }));
+                    .stroke(outline(if selected { ACCENT } else { ROW_STROKE }));
                 if ui.add_sized([ui.available_width(), 46.0], btn).clicked() {
                     new_tab = cat;
                 }
             }
         });
-        if new_tab != self.tab {
+        let busy = self.form.as_ref().is_some_and(|f| f.busy);
+        if new_tab != self.tab && !busy {
             self.tab = new_tab;
             self.form = None;
             self.reload();
@@ -138,6 +168,9 @@ impl LibraryApp {
             ui.selectable_value(&mut self.filter, StatusFilter::Owned, "Owned");
             ui.selectable_value(&mut self.filter, StatusFilter::Wishlist, "Wishlist");
             ui.label(RichText::new(format!("{} items", self.rows.len())).color(TEXT_DIM));
+            ui.separator();
+            ui.selectable_value(&mut self.view, ViewMode::List, "List");
+            ui.selectable_value(&mut self.view, ViewMode::Grid, "Grid");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let add = egui::Button::new(RichText::new("+ Add").size(16.0));
                 if ui.add(add).clicked() {
@@ -151,10 +184,15 @@ impl LibraryApp {
     }
 
     fn list_ui(&mut self, ui: &mut egui::Ui) {
-        let cover = match self.tab {
+        let list_cover = match self.tab {
             Category::Music => Vec2::splat(COVER_H),
             Category::Movie => Vec2::new(MOVIE_COVER_W, COVER_H),
         };
+        let grid_cover = match self.tab {
+            Category::Music => GRID_MUSIC,
+            Category::Movie => GRID_MOVIE,
+        };
+        let view = self.view;
         let mut open: Option<i64> = None;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             if self.rows.is_empty() {
@@ -163,9 +201,23 @@ impl LibraryApp {
                     ui.label(RichText::new("Nothing here yet. Press + Add.").size(16.0).color(TEXT_DIM));
                 });
             }
-            for row in &self.rows {
-                if row_ui(ui, row, cover) {
-                    open = Some(row.item.id);
+            match view {
+                ViewMode::List => {
+                    for row in &self.rows {
+                        if row_ui(ui, row, list_cover) {
+                            open = Some(row.item.id);
+                        }
+                    }
+                }
+                ViewMode::Grid => {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::splat(12.0);
+                        for row in &self.rows {
+                            if card_ui(ui, row, grid_cover) {
+                                open = Some(row.item.id);
+                            }
+                        }
+                    });
                 }
             }
         });
@@ -196,28 +248,117 @@ impl LibraryApp {
                     form.error = Some(e);
                     self.form = Some(form);
                 }
-                Ok(data) => {
-                    let res = match (&self.db, form.id) {
-                        (Some(db), Some(id)) => db.update(id, &data),
-                        (Some(db), None) => db.insert(&data).map(|_| ()),
-                        (None, _) => Ok(()),
-                    };
-                    match res {
-                        Ok(()) => self.reload(),
-                        Err(e) => {
-                            form.error = Some(e.to_string());
-                            self.form = Some(form);
-                        }
-                    }
-                }
+                Ok(data) => self.begin_save(form, data),
             },
             FormAction::Delete => {
                 if let (Some(db), Some(id)) = (&self.db, form.id) {
-                    if let Err(e) = db.delete(id) {
-                        self.error = Some(format!("Cannot delete: {e}"));
+                    match db.delete(id) {
+                        Ok(()) => {
+                            if let Some(old) = &form.original_cover {
+                                covers::remove_cached(old);
+                            }
+                        }
+                        Err(e) => self.error = Some(format!("Cannot delete: {e}")),
                     }
                 }
                 self.reload();
+            }
+        }
+    }
+
+    /// Handles the cover (download, copy into the cache or keep) and then stores the item.
+    fn begin_save(&mut self, mut form: Form, mut data: ItemData) {
+        match data.cover_path.clone() {
+            Some(c) if covers::is_url(&c) => {
+                let (tx, rx) = mpsc::channel();
+                thread::spawn(move || {
+                    let _ = tx.send(covers::download(&c));
+                });
+                form.busy = true;
+                form.error = None;
+                self.pending = Some(Pending { rx, data });
+                self.form = Some(form);
+            }
+            Some(c) if !covers::is_cached(&c) => match covers::import_file(Path::new(&c)) {
+                Ok(rel) => {
+                    data.cover_path = Some(rel);
+                    self.finish_save(form, data);
+                }
+                Err(e) => {
+                    form.error = Some(e);
+                    self.form = Some(form);
+                }
+            },
+            _ => self.finish_save(form, data),
+        }
+    }
+
+    /// Writes the item to the database and cleans up cover files that are no longer used.
+    fn finish_save(&mut self, mut form: Form, data: ItemData) {
+        let res = match (&self.db, form.id) {
+            (Some(db), Some(id)) => db.update(id, &data),
+            (Some(db), None) => db.insert(&data).map(|_| ()),
+            (None, _) => Ok(()),
+        };
+        let cover_changed = data.cover_path != form.original_cover;
+        match res {
+            Ok(()) => {
+                if cover_changed {
+                    if let Some(old) = &form.original_cover {
+                        covers::remove_cached(old);
+                    }
+                }
+                self.reload();
+            }
+            Err(e) => {
+                if cover_changed {
+                    if let Some(new) = &data.cover_path {
+                        covers::remove_cached(new);
+                    }
+                }
+                form.busy = false;
+                form.error = Some(e.to_string());
+                self.form = Some(form);
+            }
+        }
+    }
+
+    /// Checks the background download once per frame.
+    fn poll_pending(&mut self, ctx: &egui::Context) {
+        let result = match &self.pending {
+            Some(p) => p.rx.try_recv(),
+            None => return,
+        };
+        match result {
+            Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
+            Err(TryRecvError::Disconnected) => {
+                self.pending = None;
+                if let Some(f) = &mut self.form {
+                    f.busy = false;
+                    f.error = Some("Download stopped unexpectedly".into());
+                }
+            }
+            Ok(res) => {
+                let Some(pending) = self.pending.take() else { return };
+                let Some(mut form) = self.form.take() else {
+                    // The form was closed meanwhile: drop the downloaded file.
+                    if let Ok(rel) = &res {
+                        covers::remove_cached(rel);
+                    }
+                    return;
+                };
+                match res {
+                    Ok(rel) => {
+                        let mut data = pending.data;
+                        data.cover_path = Some(rel);
+                        self.finish_save(form, data);
+                    }
+                    Err(e) => {
+                        form.busy = false;
+                        form.error = Some(e);
+                        self.form = Some(form);
+                    }
+                }
             }
         }
     }
@@ -225,6 +366,7 @@ impl LibraryApp {
 
 impl eframe::App for LibraryApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_pending(ctx);
         let panel = egui::Frame::new().fill(Color32::BLACK).inner_margin(16);
         egui::CentralPanel::default().frame(panel).show(ctx, |ui| {
             self.tabs_ui(ui);
@@ -247,7 +389,7 @@ fn oled_visuals() -> egui::Visuals {
     v.extreme_bg_color = Color32::BLACK;
     v.faint_bg_color = Color32::from_gray(12);
     v.window_fill = Color32::from_gray(8);
-    v.window_stroke = Stroke::new(1.0, Color32::from_gray(50));
+    v.window_stroke = outline(Color32::from_gray(50));
     v.selection.bg_fill = Color32::from_rgb(55, 80, 120);
     v
 }
@@ -261,7 +403,7 @@ fn row_ui(ui: &mut egui::Ui, row: &Row, cover: Vec2) -> bool {
 
     let frame = egui::Frame::new()
         .fill(ROW_FILL)
-        .stroke(Stroke::new(1.0, ROW_STROKE))
+        .stroke(outline(ROW_STROKE))
         .corner_radius(10)
         .inner_margin(ROW_MARGIN as i8);
     let out = frame.show(ui, |ui| {
@@ -299,7 +441,7 @@ fn row_ui(ui: &mut egui::Ui, row: &Row, cover: Vec2) -> bool {
                 };
                 egui::Frame::new()
                     .fill(color.gamma_multiply(0.15))
-                    .stroke(Stroke::new(1.0, color))
+                    .stroke(outline(color))
                     .corner_radius(14)
                     .inner_margin(egui::Margin::symmetric(14, 6))
                     .show(ui, |ui| {
@@ -328,6 +470,39 @@ fn row_ui(ui: &mut egui::Ui, row: &Row, cover: Vec2) -> bool {
         .clicked();
     ui.add_space(8.0);
     clicked
+}
+
+/// Draws one grid card. Returns true if the card was clicked.
+fn card_ui(ui: &mut egui::Ui, row: &Row, cover: Vec2) -> bool {
+    let d = &row.item.data;
+    let frame = egui::Frame::new()
+        .fill(ROW_FILL)
+        .stroke(outline(ROW_STROKE))
+        .corner_radius(10)
+        .inner_margin(8);
+    let out = frame.show(ui, |ui| {
+        ui.set_width(cover.x);
+        cover_ui(ui, row, cover);
+        ui.add_space(6.0);
+        let truncated = |text: RichText| egui::Label::new(text).wrap_mode(egui::TextWrapMode::Truncate);
+        ui.add(truncated(RichText::new(&d.title).size(16.0).strong().color(Color32::WHITE)));
+        let creator = d.creator.as_deref().unwrap_or("\u{A0}");
+        ui.add(truncated(RichText::new(creator).size(13.0).color(Color32::from_gray(170))));
+        ui.horizontal(|ui| {
+            let (text, color) = match d.status {
+                Status::Owned => ("Owned", GREEN),
+                Status::Wishlist => ("Wishlist", RED),
+            };
+            ui.label(RichText::new(text).size(13.0).strong().color(color));
+            if let Some(p) = d.price_minor {
+                ui.label(RichText::new(format_price(p, d.currency.as_deref())).size(13.0).color(GOLD));
+            }
+        });
+    });
+    let id = ui.id().with(("card", row.item.id));
+    ui.interact(out.response.rect, id, Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
 }
 
 /// Cover image, or a dark placeholder with the first letter of the title.
@@ -363,6 +538,8 @@ fn form_ui(ui: &mut egui::Ui, f: &mut Form) -> FormAction {
     }
     let current_format = f.format.as_str().to_string();
 
+    let busy = f.busy;
+    ui.add_enabled_ui(!busy, |ui| {
     egui::Grid::new("item_form").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
         ui.label("Title");
         ui.add(egui::TextEdit::singleline(&mut f.title).desired_width(340.0));
@@ -406,12 +583,20 @@ fn form_ui(ui: &mut egui::Ui, f: &mut Form) -> FormAction {
         ui.add(egui::TextEdit::singleline(&mut f.url).desired_width(340.0));
         ui.end_row();
 
-        ui.label("Cover file");
-        ui.add(
-            egui::TextEdit::singleline(&mut f.cover_path)
-                .hint_text("Full path to a png/jpg file")
-                .desired_width(340.0),
-        );
+        ui.label("Cover");
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut f.cover_path)
+                    .hint_text("png/jpg file or http(s) link")
+                    .desired_width(250.0),
+            );
+            if ui.button("Browse…").clicked() {
+                let picked = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg"]).pick_file();
+                if let Some(p) = picked {
+                    f.cover_path = p.display().to_string();
+                }
+            }
+        });
         ui.end_row();
 
         ui.label("Barcode");
@@ -422,12 +607,21 @@ fn form_ui(ui: &mut egui::Ui, f: &mut Form) -> FormAction {
         ui.add(egui::TextEdit::multiline(&mut f.notes).desired_rows(3).desired_width(340.0));
         ui.end_row();
     });
+    });
 
     if let Some(e) = &f.error {
         ui.add_space(6.0);
         ui.colored_label(RED, e);
     }
     ui.add_space(10.0);
+
+    if busy {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label("Downloading cover…");
+        });
+        return FormAction::None;
+    }
 
     let mut action = FormAction::None;
     ui.horizontal(|ui| {

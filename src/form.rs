@@ -77,6 +77,10 @@ pub struct Form {
     pub external_id: Option<String>,
     pub error: Option<String>,
     pub confirm_delete: bool,
+    /// True while a cover download is running; the form is locked.
+    pub busy: bool,
+    /// Cover path the item had when the form was opened (for cleanup).
+    pub original_cover: Option<String>,
 }
 
 impl Form {
@@ -99,6 +103,8 @@ impl Form {
             external_id: None,
             error: None,
             confirm_delete: false,
+            busy: false,
+            original_cover: None,
         }
     }
 
@@ -123,6 +129,8 @@ impl Form {
             external_id: d.external_id.clone(),
             error: None,
             confirm_delete: false,
+            busy: false,
+            original_cover: d.cover_path.clone(),
         }
     }
 
