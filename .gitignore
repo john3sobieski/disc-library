@@ -3,3 +3,4 @@
 *.db-journal
 .vscode/
 .idea/
+settings.json

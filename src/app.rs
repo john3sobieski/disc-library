@@ -7,6 +7,7 @@ use std::time::Duration;
 use eframe::egui::{self, Align, Color32, FontId, Layout, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 
 use crate::api::musicbrainz::{self, Candidate};
+use crate::api::tmdb;
 use crate::config;
 use crate::covers;
 use crate::db::Database;
@@ -70,6 +71,9 @@ enum FormAction {
     None,
     Search,
     Pick(usize),
+    /// Show or hide the TMDB key field.
+    ToggleKey,
+    SaveKey,
     Save,
     Cancel,
     Delete,
@@ -87,13 +91,23 @@ struct Pending {
     data: ItemData,
 }
 
+/// What a background search brings back.
+enum Found {
+    Music(Vec<Candidate>),
+    Movies(Vec<tmdb::Candidate>),
+}
+
 /// State of the online search in the add/edit form.
 #[derive(Default)]
 struct Lookup {
-    rx: Option<mpsc::Receiver<Result<Vec<Candidate>, String>>>,
-    results: Vec<Candidate>,
+    rx: Option<mpsc::Receiver<Result<Found, String>>>,
+    music: Vec<Candidate>,
+    movies: Vec<tmdb::Candidate>,
     /// Text under the search button; the flag marks an error.
     message: Option<(String, bool)>,
+    /// TMDB key field is open, with what has been typed so far.
+    editing_key: bool,
+    key_input: String,
 }
 
 impl Lookup {
@@ -101,8 +115,42 @@ impl Lookup {
         self.rx.is_some()
     }
 
+    fn has_results(&self) -> bool {
+        !self.music.is_empty() || !self.movies.is_empty()
+    }
+
+    fn clear_results(&mut self) {
+        self.music.clear();
+        self.movies.clear();
+    }
+
     fn is_idle(&self) -> bool {
-        self.rx.is_none() && self.results.is_empty() && self.message.is_none()
+        self.rx.is_none() && !self.has_results() && self.message.is_none() && !self.editing_key
+    }
+
+    /// One (headline, details) pair per result, for drawing.
+    fn lines(&self) -> Vec<(String, String)> {
+        let join = |parts: Vec<String>| parts.join("  \u{B7}  ");
+        let mut out = Vec::new();
+        for c in &self.music {
+            let head = if c.artist.is_empty() { c.title.clone() } else { format!("{}  \u{2014}  {}", c.title, c.artist) };
+            let mut parts: Vec<String> = Vec::new();
+            parts.extend(c.year.map(|y| y.to_string()));
+            parts.extend(c.label.clone());
+            if !c.formats.is_empty() {
+                parts.push(c.formats.clone());
+            }
+            parts.extend(c.country.clone());
+            parts.extend(c.barcode.clone());
+            out.push((head, join(parts)));
+        }
+        for c in &self.movies {
+            let mut parts = vec![c.kind_label().to_string()];
+            parts.extend(c.year.map(|y| y.to_string()));
+            parts.extend(c.original_title.clone());
+            out.push((c.title.clone(), join(parts)));
+        }
+        out
     }
 }
 
@@ -115,6 +163,8 @@ pub struct LibraryApp {
     form: Option<Form>,
     pending: Option<Pending>,
     lookup: Lookup,
+    /// The user's TMDB key, kept in `settings.json` next to the exe.
+    tmdb_key: Option<String>,
     error: Option<String>,
 }
 
@@ -142,6 +192,7 @@ impl LibraryApp {
             form: None,
             pending: None,
             lookup: Lookup::default(),
+            tmdb_key: config::tmdb_key(),
             error,
         };
         app.reload();
@@ -176,19 +227,52 @@ impl LibraryApp {
         self.form = Some(form);
     }
 
-    /// Starts a MusicBrainz search from the form's barcode, or title and artist.
+    /// Starts a search from the form: MusicBrainz for music, TMDB for movies and series.
     fn start_search(&mut self, form: &Form) {
-        self.lookup.results.clear();
-        match musicbrainz::build_query(&form.barcode, &form.title, &form.creator) {
-            Err(e) => self.lookup.message = Some((e, true)),
-            Ok(query) => {
-                let (tx, rx) = mpsc::channel();
+        self.lookup.clear_results();
+        self.lookup.message = None;
+        let (tx, rx) = mpsc::channel();
+        match form.category {
+            Category::Music => match musicbrainz::build_query(&form.barcode, &form.title, &form.creator) {
+                Err(e) => return self.lookup.message = Some((e, true)),
+                Ok(query) => {
+                    thread::spawn(move || {
+                        let _ = tx.send(musicbrainz::search(&query).map(Found::Music));
+                    });
+                }
+            },
+            Category::Movie => {
+                let Some(key) = self.tmdb_key.clone() else {
+                    self.lookup.editing_key = true;
+                    return self.lookup.message = Some(("Enter your TMDB API key first".into(), true));
+                };
+                let title = form.title.clone();
+                if title.trim().is_empty() {
+                    return self.lookup.message = Some(("Fill in the Title first".into(), true));
+                }
                 thread::spawn(move || {
-                    let _ = tx.send(musicbrainz::search(&query));
+                    let _ = tx.send(tmdb::search(&key, &title).map(Found::Movies));
                 });
-                self.lookup.rx = Some(rx);
-                self.lookup.message = None;
             }
+        }
+        self.lookup.rx = Some(rx);
+    }
+
+    /// Validates and stores the TMDB key typed into the form.
+    fn save_key(&mut self) {
+        let key = self.lookup.key_input.trim().to_string();
+        if !tmdb::is_valid_key(&key) {
+            self.lookup.message = Some(("That does not look like a TMDB key (letters, digits, dots only)".into(), true));
+            return;
+        }
+        match config::save_tmdb_key(&key) {
+            Ok(()) => {
+                self.tmdb_key = Some(key);
+                self.lookup.key_input.clear();
+                self.lookup.editing_key = false;
+                self.lookup.message = Some(("Key saved. Press Find online.".into(), false));
+            }
+            Err(e) => self.lookup.message = Some((e, true)),
         }
     }
 
@@ -207,11 +291,12 @@ impl LibraryApp {
             Ok(res) => {
                 self.lookup.rx = None;
                 match res {
-                    Ok(list) if list.is_empty() => {
-                        self.lookup.message = Some(("Nothing found. Check the spelling or try the barcode".into(), false));
-                    }
-                    Ok(list) => self.lookup.results = list,
+                    Ok(Found::Music(list)) => self.lookup.music = list,
+                    Ok(Found::Movies(list)) => self.lookup.movies = list,
                     Err(e) => self.lookup.message = Some((e, true)),
+                }
+                if !self.lookup.has_results() && self.lookup.message.is_none() {
+                    self.lookup.message = Some(("Nothing found. Check the spelling".into(), false));
                 }
             }
         }
@@ -331,7 +416,7 @@ impl LibraryApp {
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                action = form_ui(ui, &mut form, &self.lookup);
+                action = form_ui(ui, &mut form, &mut self.lookup, self.tmdb_key.is_some());
             });
 
         match action {
@@ -341,11 +426,22 @@ impl LibraryApp {
                 self.form = Some(form);
             }
             FormAction::Pick(i) => {
-                if let Some(c) = self.lookup.results.get(i) {
-                    form.apply_candidate(c);
-                    self.lookup.results.clear();
+                let picked = match form.category {
+                    Category::Music => self.lookup.music.get(i).map(|c| form.apply_candidate(c)),
+                    Category::Movie => self.lookup.movies.get(i).map(|c| form.apply_tmdb(c)),
+                };
+                if picked.is_some() {
+                    self.lookup.clear_results();
                     self.lookup.message = Some(("Filled in. The cover is downloaded when you press Save.".into(), false));
                 }
+                self.form = Some(form);
+            }
+            FormAction::ToggleKey => {
+                self.lookup.editing_key = !self.lookup.editing_key;
+                self.form = Some(form);
+            }
+            FormAction::SaveKey => {
+                self.save_key();
                 self.form = Some(form);
             }
             FormAction::Cancel => {}
@@ -460,13 +556,15 @@ impl LibraryApp {
                         self.finish_save(form, data);
                     }
                     Err(e) => {
-                        let from_archive = pending
+                        let from_catalog = pending
                             .data
                             .cover_path
                             .as_deref()
-                            .is_some_and(|u| u.starts_with("https://coverartarchive.org/"));
-                        if e == covers::NOT_FOUND && from_archive {
-                            // Many releases have no art there: save the item without a new cover.
+                            .is_some_and(|u| {
+                                u.starts_with("https://coverartarchive.org/") || u.starts_with("https://image.tmdb.org/")
+                            });
+                        if e == covers::NOT_FOUND && from_catalog {
+                            // A catalog may have no art for the item: save it without a new cover.
                             let mut data = pending.data;
                             data.cover_path = form.original_cover.clone();
                             self.finish_save(form, data);
@@ -688,8 +786,9 @@ fn cover_ui(ui: &mut egui::Ui, row: &Row, size: Vec2) {
 }
 
 /// Form contents. Returns what the user asked for this frame.
-fn form_ui(ui: &mut egui::Ui, f: &mut Form, lookup: &Lookup) -> FormAction {
+fn form_ui(ui: &mut egui::Ui, f: &mut Form, lookup: &mut Lookup, has_key: bool) -> FormAction {
     ui.set_min_width(FORM_W);
+    ui.set_max_width(FORM_W);
     let mut action = FormAction::None;
     let music = f.category == Category::Music;
     let mut formats = formats_for(f.category);
@@ -700,10 +799,8 @@ fn form_ui(ui: &mut egui::Ui, f: &mut Form, lookup: &Lookup) -> FormAction {
 
     let busy = f.busy;
     ui.add_enabled_ui(!busy, |ui| {
-    if music {
-        search_ui(ui, lookup, &mut action);
-        ui.add_space(6.0);
-    }
+    search_ui(ui, lookup, music, has_key, &mut action);
+    ui.add_space(6.0);
     egui::Grid::new("item_form").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
         ui.label("Title");
         ui.add(egui::TextEdit::singleline(&mut f.title).desired_width(340.0));
@@ -812,58 +909,72 @@ fn form_ui(ui: &mut egui::Ui, f: &mut Form, lookup: &Lookup) -> FormAction {
     action
 }
 
-/// "Find online" block at the top of the music form: button, status line and results.
-fn search_ui(ui: &mut egui::Ui, lookup: &Lookup, action: &mut FormAction) {
+/// "Find online" block at the top of the form: button, key field (TMDB), status line, results.
+fn search_ui(ui: &mut egui::Ui, lookup: &mut Lookup, music: bool, has_key: bool, action: &mut FormAction) {
     ui.horizontal(|ui| {
-        let btn = egui::Button::new("Find online (MusicBrainz)");
-        if ui.add_enabled(!lookup.searching(), btn).clicked() {
+        let label = if music { "Find online (MusicBrainz)" } else { "Find online (TMDB)" };
+        if ui.add_enabled(!lookup.searching(), egui::Button::new(label)).clicked() {
             *action = FormAction::Search;
         }
         if lookup.searching() {
             ui.spinner();
         }
-        ui.label(RichText::new("Uses the Barcode, or Title + Artist").size(13.0).color(TEXT_DIM));
+        let hint = if music { "Uses the Barcode, or Title + Artist" } else { "Movies and series, by Title" };
+        ui.label(RichText::new(hint).size(13.0).color(TEXT_DIM));
+        if !music && has_key {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.small_button("API key").clicked() {
+                    *action = FormAction::ToggleKey;
+                }
+            });
+        }
     });
+    if !music && (lookup.editing_key || !has_key) {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label("TMDB API key");
+            ui.add(egui::TextEdit::singleline(&mut lookup.key_input).password(true).desired_width(260.0));
+            if ui.button("Save key").clicked() {
+                *action = FormAction::SaveKey;
+            }
+            ui.hyperlink_to("Get a free key", "https://www.themoviedb.org/settings/api");
+        });
+    }
     if let Some((text, is_error)) = &lookup.message {
         ui.add_space(2.0);
         ui.label(RichText::new(text).size(14.0).color(if *is_error { RED } else { TEXT_DIM }));
     }
-    if lookup.results.is_empty() {
-        return;
-    }
-    ui.add_space(4.0);
-    egui::ScrollArea::vertical().id_salt("mb_results").max_height(240.0).show(ui, |ui| {
-        for (i, c) in lookup.results.iter().enumerate() {
-            egui::Frame::new()
-                .fill(ROW_FILL)
-                .stroke(outline(ROW_STROKE))
-                .corner_radius(6)
-                .inner_margin(6)
-                .show(ui, |ui| {
-                    ui.set_width(FORM_W - 2.0 * 7.0 - 14.0);
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.set_width(FORM_W - 130.0);
-                            let line = |text: RichText| egui::Label::new(text).wrap_mode(egui::TextWrapMode::Truncate);
-                            let head = if c.artist.is_empty() { c.title.clone() } else { format!("{}  \u{2014}  {}", c.title, c.artist) };
-                            ui.add(line(RichText::new(head).strong().color(Color32::WHITE)));
-                            let mut parts: Vec<String> = Vec::new();
-                            parts.extend(c.year.map(|y| y.to_string()));
-                            parts.extend(c.label.clone());
-                            if !c.formats.is_empty() {
-                                parts.push(c.formats.clone());
-                            }
-                            parts.extend(c.country.clone());
-                            parts.extend(c.barcode.clone());
-                            ui.add(line(RichText::new(parts.join("  \u{B7}  ")).size(13.0).color(TEXT_DIM)));
-                        });
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.button("Use").clicked() {
-                                *action = FormAction::Pick(i);
-                            }
+    if lookup.has_results() {
+        ui.add_space(4.0);
+        let lines = lookup.lines();
+        egui::ScrollArea::vertical().id_salt("online_results").max_height(240.0).show(ui, |ui| {
+            for (i, (head, details)) in lines.iter().enumerate() {
+                egui::Frame::new()
+                    .fill(ROW_FILL)
+                    .stroke(outline(ROW_STROKE))
+                    .corner_radius(6)
+                    .inner_margin(6)
+                    .show(ui, |ui| {
+                        ui.set_width(FORM_W - 2.0 * 7.0 - 14.0);
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.set_width(FORM_W - 130.0);
+                                let line = |text: RichText| egui::Label::new(text).wrap_mode(egui::TextWrapMode::Truncate);
+                                ui.add(line(RichText::new(head).strong().color(Color32::WHITE)));
+                                ui.add(line(RichText::new(details).size(13.0).color(TEXT_DIM)));
+                            });
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui.button("Use").clicked() {
+                                    *action = FormAction::Pick(i);
+                                }
+                            });
                         });
                     });
-                });
-        }
-    });
+            }
+        });
+    }
+    if !music {
+        ui.add_space(4.0);
+        ui.label(RichText::new(tmdb::ATTRIBUTION).size(11.0).color(Color32::from_gray(110)));
+    }
 }

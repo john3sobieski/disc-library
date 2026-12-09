@@ -1,6 +1,7 @@
 //! Add/edit form state and its text <-> data conversion. No UI code here.
 
 use crate::api::musicbrainz::Candidate;
+use crate::api::tmdb;
 use crate::models::{Category, Format, Item, ItemData, Status};
 
 /// Currency pre-filled in new items. Change here if another default is needed.
@@ -151,6 +152,18 @@ impl Form {
         self.error = None;
     }
 
+    /// Fills the fields from a TMDB movie or series. The director is not part of a search
+    /// result, so it is left alone, as are format, status, price, link and notes.
+    pub fn apply_tmdb(&mut self, c: &tmdb::Candidate) {
+        self.title = c.title.clone();
+        self.year = c.year.map(|y| y.to_string()).unwrap_or_default();
+        self.external_id = Some(c.external_id());
+        if let Some(url) = c.cover_url() {
+            self.cover_path = url;
+        }
+        self.error = None;
+    }
+
     /// Validates the text fields and builds the data to store.
     pub fn to_data(&self) -> Result<ItemData, String> {
         let title = self.title.trim();
@@ -252,6 +265,24 @@ mod tests {
         assert_eq!(f.price, "14");
         assert!(f.cover_path.starts_with("https://coverartarchive.org/release/76df"));
         assert_eq!(f.to_data().unwrap().external_id.as_deref(), Some(c.mbid.as_str()));
+    }
+
+    #[test]
+    fn applies_tmdb() {
+        let c = tmdb::Candidate {
+            id: 949,
+            kind: tmdb::Kind::Movie,
+            title: "Heat".into(),
+            original_title: None,
+            year: Some(1995),
+            poster_path: Some("/a.jpg".into()),
+        };
+        let mut f = Form::new(Category::Movie);
+        f.creator = "Michael Mann".into();
+        f.apply_tmdb(&c);
+        assert_eq!((f.title.as_str(), f.year.as_str(), f.creator.as_str()), ("Heat", "1995", "Michael Mann"));
+        assert_eq!(f.cover_path, "https://image.tmdb.org/t/p/w500/a.jpg");
+        assert_eq!(f.external_id.as_deref(), Some("tmdb:movie:949"));
     }
 
     #[test]

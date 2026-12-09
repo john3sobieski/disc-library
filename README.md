@@ -5,7 +5,7 @@ Tracks owned items and a wishlist, with prices, store links and cover art.
 
 Status: early development.
 
-Music items can be filled in from MusicBrainz (by barcode or title) with the cover from the Cover Art Archive; manual entry always works.
+Items can be filled in online: music from MusicBrainz (by barcode or title) with the cover from the Cover Art Archive, movies and series from TMDB (needs your own free API key). Manual entry always works.
 
 Built with Rust and egui. Data is stored locally in SQLite.
 
@@ -14,3 +14,7 @@ Built with Rust and egui. Data is stored locally in SQLite.
     cargo run --release
 
 Windows `.exe` builds are produced by GitHub Actions (Actions tab, build artifacts).
+
+## Credits
+
+This product uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.
