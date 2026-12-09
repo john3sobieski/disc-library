@@ -5,6 +5,8 @@ Tracks owned items and a wishlist, with prices, store links and cover art.
 
 Status: early development.
 
+Music items can be filled in from MusicBrainz (by barcode or title) with the cover from the Cover Art Archive; manual entry always works.
+
 Built with Rust and egui. Data is stored locally in SQLite.
 
 ## Build

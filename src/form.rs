@@ -1,5 +1,6 @@
 //! Add/edit form state and its text <-> data conversion. No UI code here.
 
+use crate::api::musicbrainz::Candidate;
 use crate::models::{Category, Format, Item, ItemData, Status};
 
 /// Currency pre-filled in new items. Change here if another default is needed.
@@ -134,6 +135,22 @@ impl Form {
         }
     }
 
+    /// Fills the fields from a MusicBrainz release. Status, price, link and notes stay as they are.
+    pub fn apply_candidate(&mut self, c: &Candidate) {
+        self.title = c.title.clone();
+        self.creator = c.artist.clone();
+        self.year = c.year.map(|y| y.to_string()).unwrap_or_default();
+        self.label_or_studio = c.label.clone().unwrap_or_default();
+        if let Some(b) = &c.barcode {
+            self.barcode = b.clone();
+        }
+        self.external_id = Some(c.mbid.clone());
+        if let Some(url) = c.cover_url() {
+            self.cover_path = url;
+        }
+        self.error = None;
+    }
+
     /// Validates the text fields and builds the data to store.
     pub fn to_data(&self) -> Result<ItemData, String> {
         let title = self.title.trim();
@@ -212,6 +229,29 @@ mod tests {
         assert_eq!(d.format, Format::Dvd);
         let item = Item { id: 1, added_at: String::new(), data: d };
         assert_eq!(Form::from_item(&item).price, "14.90");
+    }
+
+    #[test]
+    fn applies_candidate() {
+        let c = Candidate {
+            mbid: "76df3287-6cda-33eb-8e9a-044b5e15ffdd".into(),
+            title: "Crazy World".into(),
+            artist: "Scorpions".into(),
+            year: Some(1990),
+            label: Some("Vertigo".into()),
+            barcode: None,
+            country: None,
+            formats: "CD".into(),
+        };
+        let mut f = Form::new(Category::Music);
+        f.barcode = "123".into();
+        f.price = "14".into();
+        f.apply_candidate(&c);
+        assert_eq!((f.title.as_str(), f.creator.as_str(), f.year.as_str()), ("Crazy World", "Scorpions", "1990"));
+        assert_eq!(f.barcode, "123"); // kept: the release has none
+        assert_eq!(f.price, "14");
+        assert!(f.cover_path.starts_with("https://coverartarchive.org/release/76df"));
+        assert_eq!(f.to_data().unwrap().external_id.as_deref(), Some(c.mbid.as_str()));
     }
 
     #[test]

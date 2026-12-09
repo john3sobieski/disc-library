@@ -64,13 +64,19 @@ pub fn import_file(src: &Path) -> Result<String, String> {
     store_bytes(&buf)
 }
 
+/// Error text for an HTTP 404 on a cover URL (the Cover Art Archive has no art for many releases).
+pub const NOT_FOUND: &str = "No cover found at that address (HTTP 404)";
+
 /// Downloads an image into the cache. Blocking: call it from a background thread.
 pub fn download(url: &str) -> Result<String, String> {
     let agent = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(20))
         .user_agent("disc-library/0.1")
         .build();
-    let resp = agent.get(url.trim()).call().map_err(|e| format!("Download failed: {e}"))?;
+    let resp = agent.get(url.trim()).call().map_err(|e| match e {
+        ureq::Error::Status(404, _) => NOT_FOUND.to_string(),
+        other => format!("Download failed: {other}"),
+    })?;
     let mut buf = Vec::new();
     resp.into_reader()
         .take(MAX_BYTES + 1)

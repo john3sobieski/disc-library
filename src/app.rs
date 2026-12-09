@@ -1,10 +1,12 @@
 use std::path::Path;
 use std::sync::mpsc::{self, TryRecvError};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use eframe::egui::{self, Align, Color32, FontId, Layout, RichText, Sense, Stroke, Vec2};
+use eframe::egui::{self, Align, Color32, FontId, Layout, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 
+use crate::api::musicbrainz::{self, Candidate};
 use crate::config;
 use crate::covers;
 use crate::db::Database;
@@ -20,19 +22,21 @@ const TEXT_DIM: Color32 = Color32::from_gray(150);
 const ROW_FILL: Color32 = Color32::from_gray(10);
 const ROW_STROKE: Color32 = Color32::from_gray(38);
 
-// Row geometry. Covers are big on purpose.
+// List row geometry. Covers are big on purpose.
 const COVER_H: f32 = 190.0;
 const MOVIE_COVER_W: f32 = 127.0;
-const STATUS_W: f32 = 200.0;
-/// Where the status badge is centered, as a share of the row width. Price sits at the right edge.
-const STATUS_CENTER: f32 = 0.40;
+/// Right-hand panel of a list row: price on top, status badge below, both centered.
+const RIGHT_W: f32 = 240.0;
 const MIN_INFO_W: f32 = 220.0;
-const MIN_PRICE_W: f32 = 140.0;
 const GAP: f32 = 18.0;
 const ROW_MARGIN: f32 = 10.0;
-// Grid card cover sizes.
-const GRID_MUSIC: Vec2 = Vec2::new(200.0, 200.0);
-const GRID_MOVIE: Vec2 = Vec2::new(170.0, 255.0);
+// Grid geometry: the column count follows the window width, cards stretch to fill it.
+const GRID_GAP: f32 = 14.0;
+const GRID_PAD: f32 = 8.0;
+const GRID_MIN_W_MUSIC: f32 = 210.0;
+const GRID_MIN_W_MOVIE: f32 = 180.0;
+/// Width of the add/edit form (also the width of the search results list).
+const FORM_W: f32 = 540.0;
 
 /// One-pixel outline. The explicit f32 avoids the float literal fallback warning.
 fn outline(color: Color32) -> Stroke {
@@ -64,6 +68,8 @@ impl StatusFilter {
 
 enum FormAction {
     None,
+    Search,
+    Pick(usize),
     Save,
     Cancel,
     Delete,
@@ -81,6 +87,25 @@ struct Pending {
     data: ItemData,
 }
 
+/// State of the online search in the add/edit form.
+#[derive(Default)]
+struct Lookup {
+    rx: Option<mpsc::Receiver<Result<Vec<Candidate>, String>>>,
+    results: Vec<Candidate>,
+    /// Text under the search button; the flag marks an error.
+    message: Option<(String, bool)>,
+}
+
+impl Lookup {
+    fn searching(&self) -> bool {
+        self.rx.is_some()
+    }
+
+    fn is_idle(&self) -> bool {
+        self.rx.is_none() && self.results.is_empty() && self.message.is_none()
+    }
+}
+
 pub struct LibraryApp {
     db: Option<Database>,
     rows: Vec<Row>,
@@ -89,6 +114,7 @@ pub struct LibraryApp {
     view: ViewMode,
     form: Option<Form>,
     pending: Option<Pending>,
+    lookup: Lookup,
     error: Option<String>,
 }
 
@@ -115,6 +141,7 @@ impl LibraryApp {
             view: ViewMode::List,
             form: None,
             pending: None,
+            lookup: Lookup::default(),
             error,
         };
         app.reload();
@@ -143,6 +170,53 @@ impl LibraryApp {
         }
     }
 
+    /// Opens the form with a fresh search state.
+    fn open_form(&mut self, form: Form) {
+        self.lookup = Lookup::default();
+        self.form = Some(form);
+    }
+
+    /// Starts a MusicBrainz search from the form's barcode, or title and artist.
+    fn start_search(&mut self, form: &Form) {
+        self.lookup.results.clear();
+        match musicbrainz::build_query(&form.barcode, &form.title, &form.creator) {
+            Err(e) => self.lookup.message = Some((e, true)),
+            Ok(query) => {
+                let (tx, rx) = mpsc::channel();
+                thread::spawn(move || {
+                    let _ = tx.send(musicbrainz::search(&query));
+                });
+                self.lookup.rx = Some(rx);
+                self.lookup.message = None;
+            }
+        }
+    }
+
+    /// Checks the background search once per frame.
+    fn poll_lookup(&mut self, ctx: &egui::Context) {
+        let result = match &self.lookup.rx {
+            Some(rx) => rx.try_recv(),
+            None => return,
+        };
+        match result {
+            Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
+            Err(TryRecvError::Disconnected) => {
+                self.lookup.rx = None;
+                self.lookup.message = Some(("Search stopped unexpectedly".into(), true));
+            }
+            Ok(res) => {
+                self.lookup.rx = None;
+                match res {
+                    Ok(list) if list.is_empty() => {
+                        self.lookup.message = Some(("Nothing found. Check the spelling or try the barcode".into(), false));
+                    }
+                    Ok(list) => self.lookup.results = list,
+                    Err(e) => self.lookup.message = Some((e, true)),
+                }
+            }
+        }
+    }
+
     fn tabs_ui(&mut self, ui: &mut egui::Ui) {
         let mut new_tab = self.tab;
         ui.columns(2, |cols| {
@@ -166,6 +240,7 @@ impl LibraryApp {
         if new_tab != self.tab && !busy {
             self.tab = new_tab;
             self.form = None;
+            self.lookup = Lookup::default();
             self.reload();
         }
     }
@@ -183,7 +258,7 @@ impl LibraryApp {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let add = egui::Button::new(RichText::new("+ Add").size(16.0));
                 if ui.add(add).clicked() {
-                    self.form = Some(Form::new(self.tab));
+                    self.open_form(Form::new(self.tab));
                 }
             });
         });
@@ -193,13 +268,10 @@ impl LibraryApp {
     }
 
     fn list_ui(&mut self, ui: &mut egui::Ui) {
-        let list_cover = match self.tab {
+        let tab = self.tab;
+        let list_cover = match tab {
             Category::Music => Vec2::splat(COVER_H),
             Category::Movie => Vec2::new(MOVIE_COVER_W, COVER_H),
-        };
-        let grid_cover = match self.tab {
-            Category::Music => GRID_MUSIC,
-            Category::Movie => GRID_MOVIE,
         };
         let view = self.view;
         let mut open: Option<i64> = None;
@@ -219,20 +291,33 @@ impl LibraryApp {
                     }
                 }
                 ViewMode::Grid => {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::splat(12.0);
-                        for row in &self.rows {
-                            if card_ui(ui, row, grid_cover) {
-                                open = Some(row.item.id);
+                    // Spare room for the scroll bar so the last column is never clipped.
+                    let avail = (ui.available_width() - 16.0).max(GRID_MIN_W_MUSIC);
+                    let min_w = if tab == Category::Music { GRID_MIN_W_MUSIC } else { GRID_MIN_W_MOVIE };
+                    let cols = (((avail + GRID_GAP) / (min_w + GRID_GAP)).floor() as usize).max(1);
+                    let card_w = ((avail - GRID_GAP * (cols - 1) as f32) / cols as f32).floor();
+                    let cover_w = card_w - 2.0 * (GRID_PAD + 1.0);
+                    let cover = match tab {
+                        Category::Music => Vec2::splat(cover_w),
+                        Category::Movie => Vec2::new(cover_w, (cover_w * 1.5).round()),
+                    };
+                    ui.spacing_mut().item_spacing = Vec2::splat(GRID_GAP);
+                    for chunk in self.rows.chunks(cols) {
+                        ui.horizontal(|ui| {
+                            for row in chunk {
+                                if card_ui(ui, row, cover) {
+                                    open = Some(row.item.id);
+                                }
                             }
-                        }
-                    });
+                        });
+                    }
                 }
             }
         });
         if let Some(id) = open {
             if let Some(r) = self.rows.iter().find(|r| r.item.id == id) {
-                self.form = Some(Form::from_item(&r.item));
+                let form = Form::from_item(&r.item);
+                self.open_form(form);
             }
         }
     }
@@ -246,11 +331,23 @@ impl LibraryApp {
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                action = form_ui(ui, &mut form);
+                action = form_ui(ui, &mut form, &self.lookup);
             });
 
         match action {
             FormAction::None => self.form = Some(form),
+            FormAction::Search => {
+                self.start_search(&form);
+                self.form = Some(form);
+            }
+            FormAction::Pick(i) => {
+                if let Some(c) = self.lookup.results.get(i) {
+                    form.apply_candidate(c);
+                    self.lookup.results.clear();
+                    self.lookup.message = Some(("Filled in. The cover is downloaded when you press Save.".into(), false));
+                }
+                self.form = Some(form);
+            }
             FormAction::Cancel => {}
             FormAction::Save => match form.to_data() {
                 Err(e) => {
@@ -363,9 +460,21 @@ impl LibraryApp {
                         self.finish_save(form, data);
                     }
                     Err(e) => {
-                        form.busy = false;
-                        form.error = Some(e);
-                        self.form = Some(form);
+                        let from_archive = pending
+                            .data
+                            .cover_path
+                            .as_deref()
+                            .is_some_and(|u| u.starts_with("https://coverartarchive.org/"));
+                        if e == covers::NOT_FOUND && from_archive {
+                            // Many releases have no art there: save the item without a new cover.
+                            let mut data = pending.data;
+                            data.cover_path = form.original_cover.clone();
+                            self.finish_save(form, data);
+                        } else {
+                            form.busy = false;
+                            form.error = Some(e);
+                            self.form = Some(form);
+                        }
                     }
                 }
             }
@@ -376,6 +485,10 @@ impl LibraryApp {
 impl eframe::App for LibraryApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_pending(ctx);
+        self.poll_lookup(ctx);
+        if self.form.is_none() && !self.lookup.is_idle() {
+            self.lookup = Lookup::default();
+        }
         let panel = egui::Frame::new().fill(Color32::BLACK).inner_margin(16);
         egui::CentralPanel::default().frame(panel).show(ctx, |ui| {
             self.tabs_ui(ui);
@@ -403,15 +516,68 @@ fn oled_visuals() -> egui::Visuals {
     v
 }
 
+fn status_style(status: Status) -> (&'static str, Color32) {
+    match status {
+        Status::Owned => ("Owned", GREEN),
+        Status::Wishlist => ("Wishlist", RED),
+    }
+}
+
+/// A rounded status badge. Measured first, so callers can place it exactly.
+struct Pill {
+    galley: Arc<egui::Galley>,
+    size: Vec2,
+    pad: Vec2,
+    color: Color32,
+}
+
+impl Pill {
+    fn new(ui: &egui::Ui, status: Status, font: f32, pad: Vec2) -> Self {
+        let (text, color) = status_style(status);
+        let galley = ui.painter().layout_no_wrap(text.to_string(), FontId::proportional(font), color);
+        let size = galley.size() + pad * 2.0;
+        Self { galley, size, pad, color }
+    }
+
+    fn paint(&self, ui: &egui::Ui, top_left: Pos2) {
+        let rect = Rect::from_min_size(top_left, self.size);
+        let radius = egui::CornerRadius::same((self.size.y / 2.0) as u8);
+        let painter = ui.painter();
+        painter.rect(rect, radius, self.color.gamma_multiply(0.15), outline(self.color), egui::StrokeKind::Inside);
+        painter.galley(top_left + self.pad, self.galley.clone(), self.color);
+    }
+}
+
+/// Price text as a measured galley, or a dash when there is no price.
+fn price_galley(ui: &egui::Ui, d: &ItemData, font: f32) -> (Arc<egui::Galley>, Color32) {
+    let (text, color) = match d.price_minor {
+        Some(p) => (format_price(p, d.currency.as_deref()), GOLD),
+        None => ("\u{2014}".to_string(), TEXT_DIM),
+    };
+    (ui.painter().layout_no_wrap(text, FontId::proportional(font), color), color)
+}
+
+/// Right-hand panel of a list row: price, and the status badge under it, centered together.
+fn right_panel_ui(ui: &mut egui::Ui, d: &ItemData) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(RIGHT_W, COVER_H), Sense::hover());
+    let (price, price_color) = price_galley(ui, d, 30.0);
+    let pill = Pill::new(ui, d.status, 17.0, Vec2::new(22.0, 7.0));
+    let space = 14.0;
+    let top = rect.center().y - (price.size().y + space + pill.size.y) / 2.0;
+    let painter = ui.painter();
+    // Thin divider between the info block and the panel.
+    painter.vline(rect.left() - GAP / 2.0, (rect.top() + 14.0)..=(rect.bottom() - 14.0), outline(ROW_STROKE));
+    painter.galley(Pos2::new(rect.center().x - price.size().x / 2.0, top), price.clone(), price_color);
+    pill.paint(ui, Pos2::new(rect.center().x - pill.size.x / 2.0, top + price.size().y + space));
+}
+
 /// Draws one list row. Returns true if the row was clicked.
 fn row_ui(ui: &mut egui::Ui, row: &Row, cover: Vec2) -> bool {
     let d = &row.item.data;
     // Approximate inner width: frame margin and stroke on both sides.
     let inner_w = ui.available_width() - 2.0 * (ROW_MARGIN + 1.0);
-    // Columns: cover | info | status (centered at STATUS_CENTER of the row) | price (right edge).
-    let status_left = inner_w * STATUS_CENTER - STATUS_W / 2.0;
-    let info_w = (status_left - cover.x - 2.0 * GAP).max(MIN_INFO_W);
-    let price_w = (inner_w - cover.x - info_w - STATUS_W - 3.0 * GAP).max(MIN_PRICE_W);
+    // Columns: cover | info (takes what is left) | right panel (price + status).
+    let info_w = (inner_w - cover.x - RIGHT_W - 2.0 * GAP).max(MIN_INFO_W);
 
     let frame = egui::Frame::new()
         .fill(ROW_FILL)
@@ -428,9 +594,10 @@ fn row_ui(ui: &mut egui::Ui, row: &Row, cover: Vec2) -> bool {
             ui.allocate_ui_with_layout(Vec2::new(info_w, COVER_H), Layout::top_down(Align::LEFT), |ui| {
                 ui.set_min_size(Vec2::new(info_w, COVER_H));
                 ui.add_space((COVER_H - 100.0) / 2.0);
-                ui.label(RichText::new(&d.title).size(28.0).strong().color(Color32::WHITE));
+                let line = |text: RichText| egui::Label::new(text).wrap_mode(egui::TextWrapMode::Truncate);
+                ui.add(line(RichText::new(&d.title).size(28.0).strong().color(Color32::WHITE)));
                 if let Some(creator) = &d.creator {
-                    ui.label(RichText::new(creator).size(20.0).color(Color32::from_gray(190)));
+                    ui.add(line(RichText::new(creator).size(20.0).color(Color32::from_gray(190))));
                 }
                 let mut meta: Vec<String> = Vec::new();
                 if let Some(y) = d.year {
@@ -440,38 +607,10 @@ fn row_ui(ui: &mut egui::Ui, row: &Row, cover: Vec2) -> bool {
                     meta.push(l.clone());
                 }
                 meta.push(d.format.as_str().to_string());
-                ui.label(RichText::new(meta.join("  ·  ")).size(16.0).color(TEXT_DIM));
+                ui.add(line(RichText::new(meta.join("  \u{B7}  ")).size(16.0).color(TEXT_DIM)));
             });
 
-            // Status badge.
-            ui.allocate_ui_with_layout(Vec2::new(STATUS_W, COVER_H), Layout::top_down(Align::Center), |ui| {
-                ui.set_min_size(Vec2::new(STATUS_W, COVER_H));
-                ui.add_space((COVER_H - 40.0) / 2.0);
-                let (text, color) = match d.status {
-                    Status::Owned => ("Owned", GREEN),
-                    Status::Wishlist => ("Wishlist", RED),
-                };
-                egui::Frame::new()
-                    .fill(color.gamma_multiply(0.15))
-                    .stroke(outline(color))
-                    .corner_radius(16)
-                    .inner_margin(egui::Margin::symmetric(20, 8))
-                    .show(ui, |ui| {
-                        ui.label(RichText::new(text).size(18.0).strong().color(color));
-                    });
-            });
-
-            // Price.
-            ui.allocate_ui_with_layout(Vec2::new(price_w, COVER_H), Layout::top_down(Align::Max), |ui| {
-                ui.set_min_size(Vec2::new(price_w, COVER_H));
-                ui.add_space((COVER_H - 34.0) / 2.0);
-                match d.price_minor {
-                    Some(p) => ui.label(
-                        RichText::new(format_price(p, d.currency.as_deref())).size(28.0).strong().color(GOLD),
-                    ),
-                    None => ui.label(RichText::new("—").size(28.0).color(TEXT_DIM)),
-                };
-            });
+            right_panel_ui(ui, d);
         });
     });
 
@@ -484,30 +623,37 @@ fn row_ui(ui: &mut egui::Ui, row: &Row, cover: Vec2) -> bool {
     clicked
 }
 
-/// Draws one grid card. Returns true if the card was clicked.
+/// Draws one grid card. `cover` is the cover size, the card is that plus the padding.
+/// Returns true if the card was clicked.
 fn card_ui(ui: &mut egui::Ui, row: &Row, cover: Vec2) -> bool {
     let d = &row.item.data;
     let frame = egui::Frame::new()
         .fill(ROW_FILL)
         .stroke(outline(ROW_STROKE))
         .corner_radius(10)
-        .inner_margin(8);
+        .inner_margin(GRID_PAD as i8);
     let out = frame.show(ui, |ui| {
         ui.set_width(cover.x);
-        cover_ui(ui, row, cover);
-        ui.add_space(6.0);
-        let truncated = |text: RichText| egui::Label::new(text).wrap_mode(egui::TextWrapMode::Truncate);
-        ui.add(truncated(RichText::new(&d.title).size(16.0).strong().color(Color32::WHITE)));
-        let creator = d.creator.as_deref().unwrap_or("\u{A0}");
-        ui.add(truncated(RichText::new(creator).size(13.0).color(Color32::from_gray(170))));
-        ui.horizontal(|ui| {
-            let (text, color) = match d.status {
-                Status::Owned => ("Owned", GREEN),
-                Status::Wishlist => ("Wishlist", RED),
-            };
-            ui.label(RichText::new(text).size(13.0).strong().color(color));
-            if let Some(p) = d.price_minor {
-                ui.label(RichText::new(format_price(p, d.currency.as_deref())).size(13.0).color(GOLD));
+        // The parent is a horizontal row; the card itself stacks its parts vertically.
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            cover_ui(ui, row, cover);
+            ui.add_space(4.0);
+            let line = |text: RichText| egui::Label::new(text).wrap_mode(egui::TextWrapMode::Truncate);
+            ui.add(line(RichText::new(&d.title).size(16.0).strong().color(Color32::WHITE)));
+            // A non-breaking space keeps the height equal when there is no artist.
+            let creator = d.creator.as_deref().unwrap_or("\u{A0}");
+            ui.add(line(RichText::new(creator).size(14.0).color(Color32::from_gray(170))));
+            ui.add_space(4.0);
+
+            // Status on the left, price on the right.
+            let pill = Pill::new(ui, d.status, 13.0, Vec2::new(10.0, 3.0));
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(cover.x, pill.size.y), Sense::hover());
+            pill.paint(ui, rect.left_top());
+            if d.price_minor.is_some() {
+                let (price, color) = price_galley(ui, d, 15.0);
+                let pos = Pos2::new(rect.right() - price.size().x, rect.center().y - price.size().y / 2.0);
+                ui.painter().galley(pos, price, color);
             }
         });
     });
@@ -534,7 +680,7 @@ fn cover_ui(ui: &mut egui::Ui, row: &Row, size: Vec2) {
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
                 initial.unwrap_or_default(),
-                FontId::proportional(56.0),
+                FontId::proportional((size.min_elem() * 0.3).clamp(24.0, 64.0)),
                 Color32::from_gray(70),
             );
         }
@@ -542,7 +688,9 @@ fn cover_ui(ui: &mut egui::Ui, row: &Row, size: Vec2) {
 }
 
 /// Form contents. Returns what the user asked for this frame.
-fn form_ui(ui: &mut egui::Ui, f: &mut Form) -> FormAction {
+fn form_ui(ui: &mut egui::Ui, f: &mut Form, lookup: &Lookup) -> FormAction {
+    ui.set_min_width(FORM_W);
+    let mut action = FormAction::None;
     let music = f.category == Category::Music;
     let mut formats = formats_for(f.category);
     if !formats.contains(&f.format) {
@@ -552,6 +700,10 @@ fn form_ui(ui: &mut egui::Ui, f: &mut Form) -> FormAction {
 
     let busy = f.busy;
     ui.add_enabled_ui(!busy, |ui| {
+    if music {
+        search_ui(ui, lookup, &mut action);
+        ui.add_space(6.0);
+    }
     egui::Grid::new("item_form").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
         ui.label("Title");
         ui.add(egui::TextEdit::singleline(&mut f.title).desired_width(340.0));
@@ -635,7 +787,6 @@ fn form_ui(ui: &mut egui::Ui, f: &mut Form) -> FormAction {
         return FormAction::None;
     }
 
-    let mut action = FormAction::None;
     ui.horizontal(|ui| {
         if ui.button(RichText::new("Save").strong()).clicked() {
             action = FormAction::Save;
@@ -659,4 +810,60 @@ fn form_ui(ui: &mut egui::Ui, f: &mut Form) -> FormAction {
         }
     });
     action
+}
+
+/// "Find online" block at the top of the music form: button, status line and results.
+fn search_ui(ui: &mut egui::Ui, lookup: &Lookup, action: &mut FormAction) {
+    ui.horizontal(|ui| {
+        let btn = egui::Button::new("Find online (MusicBrainz)");
+        if ui.add_enabled(!lookup.searching(), btn).clicked() {
+            *action = FormAction::Search;
+        }
+        if lookup.searching() {
+            ui.spinner();
+        }
+        ui.label(RichText::new("Uses the Barcode, or Title + Artist").size(13.0).color(TEXT_DIM));
+    });
+    if let Some((text, is_error)) = &lookup.message {
+        ui.add_space(2.0);
+        ui.label(RichText::new(text).size(14.0).color(if *is_error { RED } else { TEXT_DIM }));
+    }
+    if lookup.results.is_empty() {
+        return;
+    }
+    ui.add_space(4.0);
+    egui::ScrollArea::vertical().id_salt("mb_results").max_height(240.0).show(ui, |ui| {
+        for (i, c) in lookup.results.iter().enumerate() {
+            egui::Frame::new()
+                .fill(ROW_FILL)
+                .stroke(outline(ROW_STROKE))
+                .corner_radius(6)
+                .inner_margin(6)
+                .show(ui, |ui| {
+                    ui.set_width(FORM_W - 2.0 * 7.0 - 14.0);
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width(FORM_W - 130.0);
+                            let line = |text: RichText| egui::Label::new(text).wrap_mode(egui::TextWrapMode::Truncate);
+                            let head = if c.artist.is_empty() { c.title.clone() } else { format!("{}  \u{2014}  {}", c.title, c.artist) };
+                            ui.add(line(RichText::new(head).strong().color(Color32::WHITE)));
+                            let mut parts: Vec<String> = Vec::new();
+                            parts.extend(c.year.map(|y| y.to_string()));
+                            parts.extend(c.label.clone());
+                            if !c.formats.is_empty() {
+                                parts.push(c.formats.clone());
+                            }
+                            parts.extend(c.country.clone());
+                            parts.extend(c.barcode.clone());
+                            ui.add(line(RichText::new(parts.join("  \u{B7}  ")).size(13.0).color(TEXT_DIM)));
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.button("Use").clicked() {
+                                *action = FormAction::Pick(i);
+                            }
+                        });
+                    });
+                });
+        }
+    });
 }
