@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::config;
 
 /// Upper bound for one cover file, local or downloaded.
-const MAX_BYTES: u64 = 15 * 1024 * 1024;
+pub const MAX_BYTES: u64 = 15 * 1024 * 1024;
 /// Prefix of paths managed by the app (relative to the data dir).
 const CACHE_PREFIX: &str = "covers/";
 
@@ -26,7 +26,7 @@ pub fn is_cached(path: &str) -> bool {
 }
 
 /// Detects the image type by its first bytes. The file name is never trusted.
-fn extension_by_magic(bytes: &[u8]) -> Option<&'static str> {
+pub fn extension_by_magic(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
         Some("png")
     } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
@@ -51,7 +51,12 @@ fn store_bytes_in(dir: &Path, bytes: &[u8]) -> Result<String, String> {
 }
 
 fn store_bytes(bytes: &[u8]) -> Result<String, String> {
-    store_bytes_in(&config::covers_dir(), bytes).map(|name| format!("{CACHE_PREFIX}{name}"))
+    store_in(&config::covers_dir(), bytes)
+}
+
+/// Like `store_bytes`, but into any folder. Returns the `covers/<name>` path for the database.
+pub fn store_in(dir: &Path, bytes: &[u8]) -> Result<String, String> {
+    store_bytes_in(dir, bytes).map(|name| format!("{CACHE_PREFIX}{name}"))
 }
 
 /// Copies a local image into the cache. Returns the path to store in the database.

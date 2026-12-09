@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, TryRecvError};
 use std::sync::Arc;
 use std::thread;
@@ -8,6 +8,7 @@ use eframe::egui::{self, Align, Color32, FontId, Layout, Pos2, Rect, RichText, S
 
 use crate::api::musicbrainz::{self, Candidate};
 use crate::api::{openlibrary, tmdb};
+use crate::backup::{self, ExportReport, ImportPlan};
 use crate::config;
 use crate::covers;
 use crate::db::Database;
@@ -92,6 +93,12 @@ struct Row {
 }
 
 /// A save waiting for a cover download that runs in a background thread.
+/// A backup export or import running in a background thread.
+enum BackupTask {
+    Export { rx: mpsc::Receiver<Result<ExportReport, String>>, path: PathBuf },
+    Import(mpsc::Receiver<Result<ImportPlan, String>>),
+}
+
 struct Pending {
     rx: mpsc::Receiver<Result<String, String>>,
     data: ItemData,
@@ -188,6 +195,9 @@ pub struct LibraryApp {
     lookup: Lookup,
     /// The user's TMDB key, kept in `settings.json` next to the exe.
     tmdb_key: Option<String>,
+    backup: Option<BackupTask>,
+    /// Result of the last backup action; the flag marks an error.
+    notice: Option<(String, bool)>,
     error: Option<String>,
 }
 
@@ -221,6 +231,8 @@ impl LibraryApp {
             pending: None,
             lookup: Lookup::default(),
             tmdb_key: config::tmdb_key(),
+            backup: None,
+            notice: None,
             error,
         };
         app.reload();
@@ -270,6 +282,93 @@ impl LibraryApp {
         } else {
             format!("{} of {} items", self.rows.len(), self.all.len())
         }
+    }
+
+    /// Asks where to save, then writes the backup in a background thread.
+    fn start_export(&mut self) {
+        let Some(db) = &self.db else { return };
+        let (items, now) = match (db.list(None, None), db.now_utc()) {
+            (Ok(items), Ok(now)) => (items, now),
+            (Err(e), _) | (_, Err(e)) => {
+                self.notice = Some((format!("Cannot read the library: {e}"), true));
+                return;
+            }
+        };
+        let name = format!("disc-library-backup-{}.zip", &now[..10]);
+        let Some(mut path) =
+            rfd::FileDialog::new().set_file_name(name).add_filter("Backup (ZIP)", &["zip"]).save_file()
+        else {
+            return;
+        };
+        if path.extension().is_none() {
+            path.set_extension("zip");
+        }
+        let (tx, rx) = mpsc::channel();
+        let target = path.clone();
+        thread::spawn(move || {
+            let _ = tx.send(backup::export_to(&target, &items, &now, &config::resolve_cover));
+        });
+        self.notice = Some(("Saving the backup...".into(), false));
+        self.backup = Some(BackupTask::Export { rx, path });
+    }
+
+    /// Asks which backup to read, then prepares the import in a background thread.
+    fn start_import(&mut self) {
+        let Some(db) = &self.db else { return };
+        let existing = match db.list(None, None) {
+            Ok(items) => items,
+            Err(e) => {
+                self.notice = Some((format!("Cannot read the library: {e}"), true));
+                return;
+            }
+        };
+        let Some(path) = rfd::FileDialog::new().add_filter("Backup (ZIP)", &["zip"]).pick_file() else {
+            return;
+        };
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = tx.send(backup::plan_import(&path, &existing, &config::covers_dir()));
+        });
+        self.notice = Some(("Reading the backup...".into(), false));
+        self.backup = Some(BackupTask::Import(rx));
+    }
+
+    /// Checks the background backup task once per frame and reports its result.
+    fn poll_backup(&mut self, ctx: &egui::Context) {
+        let polled = match &self.backup {
+            Some(BackupTask::Export { rx, .. }) => rx.try_recv().map(|r| r.map(Done::Export)),
+            Some(BackupTask::Import(rx)) => rx.try_recv().map(|r| r.map(Done::Import)),
+            None => return,
+        };
+        let outcome = match polled {
+            Err(TryRecvError::Empty) => return ctx.request_repaint_after(Duration::from_millis(100)),
+            Err(TryRecvError::Disconnected) => Err("The backup stopped unexpectedly".to_string()),
+            Ok(res) => res,
+        };
+        let task = self.backup.take();
+        self.notice = Some(match (outcome, task) {
+            (Err(e), _) => (e, true),
+            (Ok(Done::Export(report)), Some(BackupTask::Export { path, .. })) => {
+                (export_summary(&report, &path), report.covers_missing > 0)
+            }
+            (Ok(Done::Import(plan)), _) => {
+                let res = match &self.db {
+                    Some(db) => db.insert_many(&plan.new_items),
+                    None => Ok(()),
+                };
+                match res {
+                    Ok(()) => {
+                        self.reload();
+                        (import_summary(&plan), plan.invalid > 0 || plan.covers_missing > 0)
+                    }
+                    Err(e) => {
+                        plan.discard_covers(&config::covers_dir());
+                        (format!("Import failed, nothing was added: {e}"), true)
+                    }
+                }
+            }
+            (Ok(Done::Export(_)), _) => ("Backup finished".into(), false),
+        });
     }
 
     /// Opens the form with a fresh search state.
@@ -393,6 +492,7 @@ impl LibraryApp {
 
     fn toolbar_ui(&mut self, ui: &mut egui::Ui) {
         let prev = self.filter;
+        let (mut do_export, mut do_import) = (false, false);
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.filter, StatusFilter::All, "All");
             ui.selectable_value(&mut self.filter, StatusFilter::Owned, "Owned");
@@ -410,8 +510,26 @@ impl LibraryApp {
                 if ui.add(spent).on_hover_text("Money spent, per category").clicked() {
                     self.stats_open = !self.stats_open;
                 }
+                ui.add_enabled_ui(self.backup.is_none() && self.db.is_some(), |ui| {
+                    ui.menu_button(RichText::new("Backup").size(16.0), |ui| {
+                        if ui.button("Export backup...").clicked() {
+                            ui.close_menu();
+                            do_export = true;
+                        }
+                        if ui.button("Import backup...").clicked() {
+                            ui.close_menu();
+                            do_import = true;
+                        }
+                    });
+                });
             });
         });
+        if do_export {
+            self.start_export();
+        }
+        if do_import {
+            self.start_import();
+        }
         ui.add_space(6.0);
         let (prev_search, prev_sort) = (self.search.clone(), self.sort);
         ui.horizontal(|ui| {
@@ -717,6 +835,7 @@ impl eframe::App for LibraryApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_pending(ctx);
         self.poll_lookup(ctx);
+        self.poll_backup(ctx);
         if self.form.is_none() && !self.lookup.is_idle() {
             self.lookup = Lookup::default();
         }
@@ -730,11 +849,66 @@ impl eframe::App for LibraryApp {
                 ui.colored_label(RED, err);
                 ui.add_space(6.0);
             }
+            let mut dismiss = false;
+            if let Some((text, is_error)) = &self.notice {
+                ui.horizontal(|ui| {
+                    ui.colored_label(if *is_error { RED } else { TEXT_DIM }, text);
+                    if self.backup.is_none() && ui.small_button("Dismiss").clicked() {
+                        dismiss = true;
+                    }
+                });
+                ui.add_space(6.0);
+            }
+            if dismiss {
+                self.notice = None;
+            }
             self.list_ui(ui);
         });
         self.form_window(ctx);
         self.stats_window(ctx);
     }
+}
+
+/// What a finished background backup task hands back.
+enum Done {
+    Export(ExportReport),
+    Import(ImportPlan),
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+fn export_summary(r: &ExportReport, path: &Path) -> String {
+    let mut text = format!(
+        "Backup saved to {}: {}, {}.",
+        path.display(),
+        plural(r.items, "item", "items"),
+        plural(r.covers, "cover", "covers"),
+    );
+    if r.covers_missing > 0 {
+        text.push_str(&format!(" {} not included (file missing).", plural(r.covers_missing, "cover was", "covers were")));
+    }
+    text
+}
+
+fn import_summary(p: &ImportPlan) -> String {
+    let mut parts = Vec::new();
+    if p.new_items.is_empty() {
+        parts.push("Nothing new to import.".to_string());
+    } else {
+        parts.push(format!("Imported {}.", plural(p.new_items.len(), "item", "items")));
+    }
+    if p.duplicates > 0 {
+        parts.push(format!("{} already in the library, skipped.", plural(p.duplicates, "item was", "items were")));
+    }
+    if p.invalid > 0 {
+        parts.push(format!("{} in the file could not be read, skipped.", plural(p.invalid, "entry", "entries")));
+    }
+    if p.covers_missing > 0 {
+        parts.push(format!("{} could not be restored.", plural(p.covers_missing, "cover", "covers")));
+    }
+    parts.join(" ")
 }
 
 fn oled_visuals() -> egui::Visuals {

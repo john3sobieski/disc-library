@@ -178,6 +178,28 @@ impl Database {
         Ok(self.conn.last_insert_rowid())
     }
 
+    /// Current UTC time in the same ISO 8601 form as `added_at`.
+    pub fn now_utc(&self) -> Result<String> {
+        Ok(self.conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%SZ', 'now')", [], |r| r.get(0))?)
+    }
+
+    /// Inserts items from a backup in one transaction: all of them or none.
+    /// A given `added_at` is kept; `None` lets the database stamp the current time.
+    pub fn insert_many(&self, items: &[(ItemData, Option<String>)]) -> Result<()> {
+        for (data, _) in items {
+            check_title(data)?;
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        for (data, added_at) in items {
+            let id = self.insert(data)?;
+            if let Some(at) = added_at {
+                tx.execute("UPDATE items SET added_at = ?1 WHERE id = ?2", params![at, id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn get(&self, id: i64) -> Result<Option<Item>> {
         let sql = format!("SELECT {COLUMNS} FROM items WHERE id = ?1");
         Ok(self.conn.query_row(&sql, [id], row_to_item).optional()?)
@@ -499,5 +521,32 @@ mod tests {
         };
         let id = db.insert(&data).unwrap();
         assert_eq!(db.get(id).unwrap().unwrap().data, data);
+    }
+
+    #[test]
+    fn insert_many_keeps_added_at_and_is_all_or_nothing() {
+        let db = Database::open_in_memory().unwrap();
+        let a = titled("A", Category::Music, Status::Owned);
+        let b = titled("B", Category::Book, Status::Wishlist);
+        db.insert_many(&[(a.clone(), Some("2020-01-02T03:04:05Z".into())), (b, None)]).unwrap();
+        let items = db.list(None, None).unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().any(|i| i.data == a && i.added_at == "2020-01-02T03:04:05Z"));
+
+        // One bad item rejects the whole batch.
+        let bad = titled("  ", Category::Music, Status::Owned);
+        assert!(matches!(
+            db.insert_many(&[(titled("C", Category::Music, Status::Owned), None), (bad, None)]),
+            Err(DbError::EmptyTitle)
+        ));
+        assert_eq!(db.list(None, None).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn now_utc_has_added_at_form() {
+        let db = Database::open_in_memory().unwrap();
+        let now = db.now_utc().unwrap();
+        assert_eq!(now.len(), 20);
+        assert!(now.ends_with('Z'));
     }
 }
