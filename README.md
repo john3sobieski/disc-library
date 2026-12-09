@@ -7,6 +7,8 @@ Status: early development.
 
 Items can be filled in online: music from MusicBrainz (by barcode or title) with the cover from the Cover Art Archive, movies and series from TMDB (needs your own free API key), books from Open Library (by ISBN or title, no key needed). Manual entry always works.
 
+The list can be searched and sorted, and the Spent button shows how much money has been spent per category (per currency, no conversion).
+
 Built with Rust and egui. Data is stored locally in SQLite.
 
 ## Build

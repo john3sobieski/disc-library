@@ -8,6 +8,8 @@ mod covers;
 mod db;
 mod form;
 mod models;
+mod query;
+mod stats;
 
 fn main() -> Result<(), eframe::Error> {
     let options = eframe::NativeOptions {

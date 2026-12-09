@@ -1,6 +1,6 @@
 [package]
 name = "disc-library"
-version = "0.1.5-1"
+version = "0.1.6"
 edition = "2021"
 authors = ["john3sobieski"]
 description = "Desktop catalog of a personal CD and DVD/Blu-ray collection"

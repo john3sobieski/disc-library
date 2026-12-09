@@ -13,6 +13,8 @@ use crate::covers;
 use crate::db::Database;
 use crate::form::{format_price, formats_for, Form};
 use crate::models::{Category, Item, ItemData, Status};
+use crate::query::{self, SortKey};
+use crate::stats::{self, CategoryStats, Stats};
 
 // Palette: pure black background (OLED), muted accents.
 const GREEN: Color32 = Color32::from_rgb(95, 170, 125);
@@ -39,6 +41,8 @@ const GRID_MIN_W_MUSIC: f32 = 210.0;
 const GRID_MIN_W_PORTRAIT: f32 = 180.0;
 /// Width of the add/edit form (also the width of the search results list).
 const FORM_W: f32 = 540.0;
+/// Width of the "Money spent" window.
+const STATS_W: f32 = 460.0;
 
 /// One-pixel outline. The explicit f32 avoids the float literal fallback warning.
 fn outline(color: Color32) -> Stroke {
@@ -81,6 +85,7 @@ enum FormAction {
 }
 
 /// An item plus its ready-to-use cover URI (only if the file exists).
+#[derive(Clone)]
 struct Row {
     item: Item,
     cover_uri: Option<String>,
@@ -167,7 +172,14 @@ impl Lookup {
 
 pub struct LibraryApp {
     db: Option<Database>,
+    /// Everything the current tab and status filter select, before search and sorting.
+    all: Vec<Row>,
+    /// `all` after search and sorting: what the list shows.
     rows: Vec<Row>,
+    search: String,
+    sort: SortKey,
+    stats: Stats,
+    stats_open: bool,
     tab: Category,
     filter: StatusFilter,
     view: ViewMode,
@@ -196,7 +208,12 @@ impl LibraryApp {
         };
         let mut app = Self {
             db,
+            all: Vec::new(),
             rows: Vec::new(),
+            search: String::new(),
+            sort: SortKey::default(),
+            stats: Stats::default(),
+            stats_open: false,
             tab: Category::Music,
             filter: StatusFilter::All,
             view: ViewMode::List,
@@ -214,7 +231,7 @@ impl LibraryApp {
         let Some(db) = &self.db else { return };
         match db.list(Some(self.tab), self.filter.to_status()) {
             Ok(items) => {
-                self.rows = items
+                self.all = items
                     .into_iter()
                     .map(|item| {
                         let cover_uri = item
@@ -229,6 +246,29 @@ impl LibraryApp {
                     .collect();
             }
             Err(e) => self.error = Some(format!("Cannot load items: {e}")),
+        }
+        // Totals cover the whole collection, whatever tab, filter or search is active.
+        match db.list(None, None) {
+            Ok(items) => self.stats = stats::compute(&items),
+            Err(e) => self.error = Some(format!("Cannot load totals: {e}")),
+        }
+        self.apply_view();
+    }
+
+    /// Applies the search text and the sort order to the loaded items.
+    fn apply_view(&mut self) {
+        let mut rows: Vec<Row> =
+            self.all.iter().filter(|r| query::matches(&r.item, &self.search)).cloned().collect();
+        let key = self.sort;
+        rows.sort_by(|a, b| query::compare(key, &a.item, &b.item));
+        self.rows = rows;
+    }
+
+    fn count_text(&self) -> String {
+        if self.rows.len() == self.all.len() {
+            format!("{} items", self.rows.len())
+        } else {
+            format!("{} of {} items", self.rows.len(), self.all.len())
         }
     }
 
@@ -357,7 +397,7 @@ impl LibraryApp {
             ui.selectable_value(&mut self.filter, StatusFilter::All, "All");
             ui.selectable_value(&mut self.filter, StatusFilter::Owned, "Owned");
             ui.selectable_value(&mut self.filter, StatusFilter::Wishlist, "Wishlist");
-            ui.label(RichText::new(format!("{} items", self.rows.len())).color(TEXT_DIM));
+            ui.label(RichText::new(self.count_text()).color(TEXT_DIM));
             ui.separator();
             ui.selectable_value(&mut self.view, ViewMode::List, "List");
             ui.selectable_value(&mut self.view, ViewMode::Grid, "Grid");
@@ -366,8 +406,34 @@ impl LibraryApp {
                 if ui.add(add).clicked() {
                     self.open_form(Form::new(self.tab));
                 }
+                let spent = egui::Button::new(RichText::new("Spent").size(16.0));
+                if ui.add(spent).on_hover_text("Money spent, per category").clicked() {
+                    self.stats_open = !self.stats_open;
+                }
             });
         });
+        ui.add_space(6.0);
+        let (prev_search, prev_sort) = (self.search.clone(), self.sort);
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search this tab").desired_width(320.0))
+                .on_hover_text(
+                    "Title, artist / director / author, label / studio / publisher, barcode / ISBN and notes. \
+                     All words must match.",
+                );
+            if !self.search.is_empty() && ui.small_button("Clear").clicked() {
+                self.search.clear();
+            }
+            ui.separator();
+            ui.label(RichText::new("Sort").color(TEXT_DIM));
+            egui::ComboBox::from_id_salt("sort").selected_text(self.sort.label()).show_ui(ui, |ui| {
+                for key in SortKey::ALL {
+                    ui.selectable_value(&mut self.sort, key, key.label());
+                }
+            });
+        });
+        if self.search != prev_search || self.sort != prev_sort {
+            self.apply_view();
+        }
         if self.filter != prev {
             self.reload();
         }
@@ -385,7 +451,12 @@ impl LibraryApp {
             if self.rows.is_empty() {
                 ui.add_space(40.0);
                 ui.vertical_centered(|ui| {
-                    ui.label(RichText::new("Nothing here yet. Press + Add.").size(16.0).color(TEXT_DIM));
+                    let text = if self.all.is_empty() {
+                        "Nothing here yet. Press + Add."
+                    } else {
+                        "No matches. Change or clear the search."
+                    };
+                    ui.label(RichText::new(text).size(16.0).color(TEXT_DIM));
                 });
             }
             match view {
@@ -495,6 +566,39 @@ impl LibraryApp {
                 self.reload();
             }
         }
+    }
+
+    /// The "Money spent" window: totals per category and for everything, one line per currency.
+    fn stats_window(&mut self, ctx: &egui::Context) {
+        if !self.stats_open {
+            return;
+        }
+        let mut open = true;
+        let mut close = false;
+        egui::Window::new("Money spent")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_width(STATS_W);
+                ui.spacing_mut().item_spacing.y = 8.0;
+                let s = &self.stats;
+                stats_block(ui, "Music", s.category(Category::Music));
+                stats_block(ui, "Movies & series", s.category(Category::Movie));
+                stats_block(ui, "Books", s.category(Category::Book));
+                ui.separator();
+                stats_block(ui, "All categories", &s.overall());
+                ui.label(
+                    RichText::new("Only items marked Owned count as spent. Currencies are never converted.")
+                        .size(12.0)
+                        .color(TEXT_DIM),
+                );
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
+        self.stats_open = open && !close;
     }
 
     /// Handles the cover (download, copy into the cache or keep) and then stores the item.
@@ -629,6 +733,7 @@ impl eframe::App for LibraryApp {
             self.list_ui(ui);
         });
         self.form_window(ctx);
+        self.stats_window(ctx);
     }
 }
 
@@ -648,6 +753,44 @@ fn status_style(status: Status) -> (&'static str, Color32) {
         Status::Owned => ("Owned", GREEN),
         Status::Wishlist => ("Wishlist", RED),
     }
+}
+
+/// One block of the "Money spent" window: spent amounts (gold), item counts, wishlist total.
+fn stats_block(ui: &mut egui::Ui, title: &str, c: &CategoryStats) {
+    egui::Frame::new()
+        .fill(ROW_FILL)
+        .stroke(outline(ROW_STROKE))
+        .corner_radius(10)
+        .inner_margin(12)
+        .show(ui, |ui| {
+            ui.set_width(STATS_W - 26.0);
+            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.label(RichText::new(title).size(18.0).strong().color(Color32::WHITE));
+            let spent = stats::lines(&c.spent);
+            if spent.is_empty() {
+                ui.label(RichText::new("\u{2014}").size(24.0).color(TEXT_DIM));
+            }
+            for line in spent {
+                ui.label(RichText::new(line).size(24.0).strong().color(GOLD));
+            }
+            let mut owned = format!("{} owned", c.owned_count);
+            if c.owned_unpriced > 0 {
+                owned.push_str(&format!(", {} without a price (not counted)", c.owned_unpriced));
+            }
+            ui.label(RichText::new(owned).size(14.0).color(TEXT_DIM));
+            if c.wishlist_count > 0 {
+                let mut text = format!("Wishlist: {} items", c.wishlist_count);
+                let sums = stats::lines(&c.wishlist);
+                if !sums.is_empty() {
+                    text = format!("Wishlist: {}  ({} items", sums.join(" + "), c.wishlist_count);
+                    if c.wishlist_unpriced > 0 {
+                        text.push_str(&format!(", {} without a price", c.wishlist_unpriced));
+                    }
+                    text.push(')');
+                }
+                ui.label(RichText::new(text).size(14.0).color(RED));
+            }
+        });
 }
 
 /// A rounded status badge. Measured first, so callers can place it exactly.
