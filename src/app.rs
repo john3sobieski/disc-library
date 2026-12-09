@@ -21,10 +21,13 @@ const ROW_FILL: Color32 = Color32::from_gray(10);
 const ROW_STROKE: Color32 = Color32::from_gray(38);
 
 // Row geometry. Covers are big on purpose.
-const COVER_H: f32 = 160.0;
-const MOVIE_COVER_W: f32 = 110.0;
-const STATUS_W: f32 = 150.0;
-const PRICE_W: f32 = 170.0;
+const COVER_H: f32 = 190.0;
+const MOVIE_COVER_W: f32 = 127.0;
+const STATUS_W: f32 = 200.0;
+/// Where the status badge is centered, as a share of the row width. Price sits at the right edge.
+const STATUS_CENTER: f32 = 0.40;
+const MIN_INFO_W: f32 = 220.0;
+const MIN_PRICE_W: f32 = 140.0;
 const GAP: f32 = 18.0;
 const ROW_MARGIN: f32 = 10.0;
 // Grid card cover sizes.
@@ -93,6 +96,12 @@ impl LibraryApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         egui_extras::install_image_loaders(&cc.egui_ctx);
         cc.egui_ctx.set_visuals(oled_visuals());
+        cc.egui_ctx.style_mut(|style| {
+            // Larger default text; egui's stock sizes are tiny on big monitors.
+            style.text_styles.insert(egui::TextStyle::Body, FontId::proportional(16.0));
+            style.text_styles.insert(egui::TextStyle::Button, FontId::proportional(16.0));
+            style.text_styles.insert(egui::TextStyle::Small, FontId::proportional(13.0));
+        });
 
         let (db, error) = match Database::open(&config::db_path()) {
             Ok(db) => (Some(db), None),
@@ -399,7 +408,10 @@ fn row_ui(ui: &mut egui::Ui, row: &Row, cover: Vec2) -> bool {
     let d = &row.item.data;
     // Approximate inner width: frame margin and stroke on both sides.
     let inner_w = ui.available_width() - 2.0 * (ROW_MARGIN + 1.0);
-    let info_w = (inner_w - cover.x - STATUS_W - PRICE_W - 3.0 * GAP).max(120.0);
+    // Columns: cover | info | status (centered at STATUS_CENTER of the row) | price (right edge).
+    let status_left = inner_w * STATUS_CENTER - STATUS_W / 2.0;
+    let info_w = (status_left - cover.x - 2.0 * GAP).max(MIN_INFO_W);
+    let price_w = (inner_w - cover.x - info_w - STATUS_W - 3.0 * GAP).max(MIN_PRICE_W);
 
     let frame = egui::Frame::new()
         .fill(ROW_FILL)
@@ -415,10 +427,10 @@ fn row_ui(ui: &mut egui::Ui, row: &Row, cover: Vec2) -> bool {
             // Title block.
             ui.allocate_ui_with_layout(Vec2::new(info_w, COVER_H), Layout::top_down(Align::LEFT), |ui| {
                 ui.set_min_size(Vec2::new(info_w, COVER_H));
-                ui.add_space(6.0);
-                ui.label(RichText::new(&d.title).size(24.0).strong().color(Color32::WHITE));
+                ui.add_space((COVER_H - 100.0) / 2.0);
+                ui.label(RichText::new(&d.title).size(28.0).strong().color(Color32::WHITE));
                 if let Some(creator) = &d.creator {
-                    ui.label(RichText::new(creator).size(17.0).color(Color32::from_gray(190)));
+                    ui.label(RichText::new(creator).size(20.0).color(Color32::from_gray(190)));
                 }
                 let mut meta: Vec<String> = Vec::new();
                 if let Some(y) = d.year {
@@ -428,13 +440,13 @@ fn row_ui(ui: &mut egui::Ui, row: &Row, cover: Vec2) -> bool {
                     meta.push(l.clone());
                 }
                 meta.push(d.format.as_str().to_string());
-                ui.label(RichText::new(meta.join("  ·  ")).size(14.0).color(TEXT_DIM));
+                ui.label(RichText::new(meta.join("  ·  ")).size(16.0).color(TEXT_DIM));
             });
 
             // Status badge.
             ui.allocate_ui_with_layout(Vec2::new(STATUS_W, COVER_H), Layout::top_down(Align::Center), |ui| {
                 ui.set_min_size(Vec2::new(STATUS_W, COVER_H));
-                ui.add_space((COVER_H - 32.0) / 2.0);
+                ui.add_space((COVER_H - 40.0) / 2.0);
                 let (text, color) = match d.status {
                     Status::Owned => ("Owned", GREEN),
                     Status::Wishlist => ("Wishlist", RED),
@@ -442,22 +454,22 @@ fn row_ui(ui: &mut egui::Ui, row: &Row, cover: Vec2) -> bool {
                 egui::Frame::new()
                     .fill(color.gamma_multiply(0.15))
                     .stroke(outline(color))
-                    .corner_radius(14)
-                    .inner_margin(egui::Margin::symmetric(14, 6))
+                    .corner_radius(16)
+                    .inner_margin(egui::Margin::symmetric(20, 8))
                     .show(ui, |ui| {
-                        ui.label(RichText::new(text).size(16.0).strong().color(color));
+                        ui.label(RichText::new(text).size(18.0).strong().color(color));
                     });
             });
 
             // Price.
-            ui.allocate_ui_with_layout(Vec2::new(PRICE_W, COVER_H), Layout::top_down(Align::Max), |ui| {
-                ui.set_min_size(Vec2::new(PRICE_W, COVER_H));
-                ui.add_space((COVER_H - 28.0) / 2.0);
+            ui.allocate_ui_with_layout(Vec2::new(price_w, COVER_H), Layout::top_down(Align::Max), |ui| {
+                ui.set_min_size(Vec2::new(price_w, COVER_H));
+                ui.add_space((COVER_H - 34.0) / 2.0);
                 match d.price_minor {
                     Some(p) => ui.label(
-                        RichText::new(format_price(p, d.currency.as_deref())).size(22.0).strong().color(GOLD),
+                        RichText::new(format_price(p, d.currency.as_deref())).size(28.0).strong().color(GOLD),
                     ),
-                    None => ui.label(RichText::new("—").size(22.0).color(TEXT_DIM)),
+                    None => ui.label(RichText::new("—").size(28.0).color(TEXT_DIM)),
                 };
             });
         });
