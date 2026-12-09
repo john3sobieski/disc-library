@@ -36,10 +36,13 @@ fn extension_by_magic(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// Error text for a file that is not a PNG or JPEG.
+pub const NOT_SUPPORTED: &str = "Only PNG and JPEG covers are supported";
+
 /// Writes the image into `dir` under a unique name and returns that file name.
 fn store_bytes_in(dir: &Path, bytes: &[u8]) -> Result<String, String> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let ext = extension_by_magic(bytes).ok_or("Only PNG and JPEG covers are supported")?;
+    let ext = extension_by_magic(bytes).ok_or(NOT_SUPPORTED)?;
     fs::create_dir_all(dir).map_err(|e| format!("Cannot create covers folder: {e}"))?;
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let name = format!("cover-{nanos}-{}.{ext}", COUNTER.fetch_add(1, Ordering::Relaxed));

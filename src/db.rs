@@ -28,6 +28,33 @@ const MIGRATIONS: &[&str] = &[
         added_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
     );
     CREATE INDEX idx_items_category_status ON items (category, status);",
+    // SQLite cannot alter a CHECK in place: rebuild the table to allow the 'book' category.
+    "CREATE TABLE items_new (
+        id              INTEGER PRIMARY KEY,
+        category        TEXT NOT NULL CHECK (category IN ('music', 'movie', 'book')),
+        format          TEXT NOT NULL,
+        status          TEXT NOT NULL CHECK (status IN ('owned', 'wishlist')),
+        title           TEXT NOT NULL,
+        creator         TEXT,
+        year            INTEGER,
+        label_or_studio TEXT,
+        barcode         TEXT,
+        price_minor     INTEGER,
+        currency        TEXT,
+        url             TEXT,
+        cover_path      TEXT,
+        external_id     TEXT,
+        notes           TEXT,
+        added_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+    );
+    INSERT INTO items_new (id, category, format, status, title, creator, year, label_or_studio,
+                           barcode, price_minor, currency, url, cover_path, external_id, notes, added_at)
+        SELECT id, category, format, status, title, creator, year, label_or_studio,
+               barcode, price_minor, currency, url, cover_path, external_id, notes, added_at
+        FROM items;
+    DROP TABLE items;
+    ALTER TABLE items_new RENAME TO items;
+    CREATE INDEX idx_items_category_status ON items (category, status);",
 ];
 
 const COLUMNS: &str = "id, category, format, status, title, creator, year, label_or_studio, \
@@ -362,7 +389,7 @@ mod tests {
     fn check_constraint_rejects_bad_category() {
         let db = Database::open_in_memory().unwrap();
         let res = db.conn.execute(
-            "INSERT INTO items (category, format, status, title) VALUES ('book', 'CD', 'owned', 'x')",
+            "INSERT INTO items (category, format, status, title) VALUES ('game', 'CD', 'owned', 'x')",
             [],
         );
         assert!(res.is_err());
@@ -376,5 +403,101 @@ mod tests {
         let item = Database::open(&path).unwrap().get(id).unwrap().unwrap();
         assert_eq!(item.data, full_item());
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn migration_2_keeps_existing_rows_and_allows_books() {
+        // Build a database exactly as the first release left it (schema version 1).
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(MIGRATIONS[0]).unwrap();
+        conn.execute_batch("PRAGMA user_version = 1").unwrap();
+        conn.execute(
+            "INSERT INTO items (id, category, format, status, title, creator, year, label_or_studio,
+                                barcode, price_minor, currency, url, cover_path, external_id, notes, added_at)
+             VALUES (7, 'movie', 'Blu-ray', 'wishlist', 'Heat', 'Michael Mann', 1995, 'Warner',
+                     '123', 1490, 'EUR', 'https://example.com', 'covers/a.jpg', 'tmdb:movie:949', 'n',
+                     '2026-01-02T03:04:05Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO items (id, category, format, status, title, added_at)
+             VALUES (9, 'music', 'CD', 'owned', 'Crazy World', '2026-02-03T04:05:06Z')",
+            [],
+        )
+        .unwrap();
+
+        migrate(&mut conn).unwrap();
+        let db = Database { conn };
+
+        let v: u32 = db.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, MIGRATIONS.len() as u32);
+
+        let heat = db.get(7).unwrap().unwrap();
+        assert_eq!(heat.added_at, "2026-01-02T03:04:05Z");
+        assert_eq!(heat.data.title, "Heat");
+        assert_eq!(heat.data.category, Category::Movie);
+        assert_eq!(heat.data.format, Format::BluRay);
+        assert_eq!(heat.data.status, Status::Wishlist);
+        assert_eq!(heat.data.creator.as_deref(), Some("Michael Mann"));
+        assert_eq!(heat.data.year, Some(1995));
+        assert_eq!(heat.data.price_minor, Some(1490));
+        assert_eq!(heat.data.cover_path.as_deref(), Some("covers/a.jpg"));
+        assert_eq!(heat.data.external_id.as_deref(), Some("tmdb:movie:949"));
+        let cd = db.get(9).unwrap().unwrap();
+        assert_eq!(cd.data.category, Category::Music);
+        assert_eq!(cd.data.creator, None);
+        assert_eq!(db.list(None, None).unwrap().len(), 2);
+
+        // Books are accepted now, the old categories still work, junk is still rejected.
+        let book = ItemData {
+            category: Category::Book,
+            format: Format::Hardcover,
+            title: "Dune".into(),
+            ..ItemData::default()
+        };
+        let id = db.insert(&book).unwrap();
+        assert!(id > 9, "ids must keep growing after the rebuilt table");
+        assert_eq!(db.get(id).unwrap().unwrap().data, book);
+        assert_eq!(db.list(Some(Category::Book), None).unwrap().len(), 1);
+        assert!(db
+            .conn
+            .execute("INSERT INTO items (category, format, status, title) VALUES ('game', 'x', 'owned', 'x')", [])
+            .is_err());
+
+        // The index survived the rebuild and no helper table is left behind.
+        let index: i64 = db
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_items_category_status'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(index, 1);
+        let leftover: i64 = db
+            .conn
+            .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'items_new'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(leftover, 0);
+    }
+
+    #[test]
+    fn book_round_trip() {
+        let db = Database::open_in_memory().unwrap();
+        let data = ItemData {
+            category: Category::Book,
+            format: Format::Paperback,
+            status: Status::Wishlist,
+            title: "Dune".into(),
+            creator: Some("Frank Herbert".into()),
+            year: Some(1965),
+            label_or_studio: Some("Chilton Books".into()),
+            barcode: Some("9780441172719".into()),
+            external_id: Some("openlibrary:OL893415W".into()),
+            ..ItemData::default()
+        };
+        let id = db.insert(&data).unwrap();
+        assert_eq!(db.get(id).unwrap().unwrap().data, data);
     }
 }

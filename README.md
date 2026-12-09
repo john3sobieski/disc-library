@@ -1,11 +1,11 @@
 # Disc Library
 
-Desktop catalog of a personal collection of physical media: CDs (music) and DVD/Blu-ray (movies).
+Desktop catalog of a personal collection of physical media: CDs (music), DVD/Blu-ray (movies) and books.
 Tracks owned items and a wishlist, with prices, store links and cover art.
 
 Status: early development.
 
-Items can be filled in online: music from MusicBrainz (by barcode or title) with the cover from the Cover Art Archive, movies and series from TMDB (needs your own free API key). Manual entry always works.
+Items can be filled in online: music from MusicBrainz (by barcode or title) with the cover from the Cover Art Archive, movies and series from TMDB (needs your own free API key), books from Open Library (by ISBN or title, no key needed). Manual entry always works.
 
 Built with Rust and egui. Data is stored locally in SQLite.
 
@@ -18,3 +18,5 @@ Windows `.exe` builds are produced by GitHub Actions (Actions tab, build artifac
 ## Credits
 
 This product uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.
+
+Book data and covers come from [Open Library](https://openlibrary.org).

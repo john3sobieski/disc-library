@@ -1,7 +1,7 @@
 //! Add/edit form state and its text <-> data conversion. No UI code here.
 
 use crate::api::musicbrainz::Candidate;
-use crate::api::tmdb;
+use crate::api::{openlibrary, tmdb};
 use crate::models::{Category, Format, Item, ItemData, Status};
 
 /// Currency pre-filled in new items. Change here if another default is needed.
@@ -12,6 +12,7 @@ pub fn formats_for(category: Category) -> Vec<Format> {
     match category {
         Category::Music => vec![Format::Cd],
         Category::Movie => vec![Format::Dvd, Format::BluRay, Format::Uhd4k],
+        Category::Book => vec![Format::Hardcover, Format::Paperback],
     }
 }
 
@@ -164,6 +165,25 @@ impl Form {
         self.error = None;
     }
 
+    /// Fills the fields from an Open Library work. The year is the first publication year (the
+    /// search returns works, not editions) and the publisher is not known, so the publisher,
+    /// format, status, price, link and notes stay as they are.
+    pub fn apply_openlibrary(&mut self, c: &openlibrary::Candidate) {
+        self.title = c.title.clone();
+        self.creator = c.authors.clone();
+        self.year = c.first_year.map(|y| y.to_string()).unwrap_or_default();
+        if let Some(isbn) = &c.isbn {
+            self.barcode = isbn.clone(); // normalized: no spaces or hyphens
+        }
+        if let Some(id) = c.external_id() {
+            self.external_id = Some(id);
+        }
+        if let Some(url) = c.cover_url() {
+            self.cover_path = url;
+        }
+        self.error = None;
+    }
+
     /// Validates the text fields and builds the data to store.
     pub fn to_data(&self) -> Result<ItemData, String> {
         let title = self.title.trim();
@@ -283,6 +303,38 @@ mod tests {
         assert_eq!((f.title.as_str(), f.year.as_str(), f.creator.as_str()), ("Heat", "1995", "Michael Mann"));
         assert_eq!(f.cover_path, "https://image.tmdb.org/t/p/w500/a.jpg");
         assert_eq!(f.external_id.as_deref(), Some("tmdb:movie:949"));
+    }
+
+    #[test]
+    fn applies_openlibrary() {
+        let c = openlibrary::Candidate {
+            work_id: Some("OL893415W".into()),
+            title: "Dune".into(),
+            authors: "Frank Herbert".into(),
+            first_year: Some(1965),
+            cover_id: Some(11481354),
+            isbn: Some("9780441172719".into()),
+        };
+        let mut f = Form::new(Category::Book);
+        assert_eq!(f.format, Format::Hardcover);
+        f.barcode = "978-0-441-17271-9".into();
+        f.label_or_studio = "Ace".into();
+        f.price = "18".into();
+        f.apply_openlibrary(&c);
+        assert_eq!((f.title.as_str(), f.creator.as_str(), f.year.as_str()), ("Dune", "Frank Herbert", "1965"));
+        assert_eq!(f.barcode, "9780441172719");
+        assert_eq!((f.label_or_studio.as_str(), f.price.as_str()), ("Ace", "18")); // untouched
+        assert_eq!(f.cover_path, "https://covers.openlibrary.org/b/isbn/9780441172719-L.jpg?default=false");
+        let d = f.to_data().unwrap();
+        assert_eq!(d.category, Category::Book);
+        assert_eq!(d.external_id.as_deref(), Some("openlibrary:OL893415W"));
+
+        // A work without an id keeps the id the form already had.
+        let mut g = Form::new(Category::Book);
+        g.external_id = Some("openlibrary:OL1W".into());
+        g.apply_openlibrary(&openlibrary::Candidate { work_id: None, isbn: None, cover_id: None, ..c });
+        assert_eq!(g.external_id.as_deref(), Some("openlibrary:OL1W"));
+        assert_eq!(g.cover_path, "");
     }
 
     #[test]

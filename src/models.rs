@@ -6,6 +6,7 @@ pub enum Category {
     #[default]
     Music,
     Movie,
+    Book,
 }
 
 impl Category {
@@ -13,6 +14,7 @@ impl Category {
         match self {
             Category::Music => "music",
             Category::Movie => "movie",
+            Category::Book => "book",
         }
     }
 
@@ -20,6 +22,7 @@ impl Category {
         match s {
             "music" => Some(Category::Music),
             "movie" => Some(Category::Movie),
+            "book" => Some(Category::Book),
             _ => None,
         }
     }
@@ -50,7 +53,7 @@ impl Status {
     }
 }
 
-/// Disc format. Unknown strings are kept as `Other`, so the list is extensible.
+/// Media format (disc or book binding). Unknown strings are kept as `Other`, so the list is extensible.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Format {
     #[default]
@@ -58,6 +61,8 @@ pub enum Format {
     Dvd,
     BluRay,
     Uhd4k,
+    Hardcover,
+    Paperback,
     Other(String),
 }
 
@@ -68,6 +73,8 @@ impl Format {
             Format::Dvd => "DVD",
             Format::BluRay => "Blu-ray",
             Format::Uhd4k => "4K UHD",
+            Format::Hardcover => "Hardcover",
+            Format::Paperback => "Paperback",
             Format::Other(s) => s,
         }
     }
@@ -78,6 +85,8 @@ impl Format {
             "DVD" => Format::Dvd,
             "Blu-ray" => Format::BluRay,
             "4K UHD" => Format::Uhd4k,
+            "Hardcover" => Format::Hardcover,
+            "Paperback" => Format::Paperback,
             other => Format::Other(other.to_string()),
         }
     }

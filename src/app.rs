@@ -7,7 +7,7 @@ use std::time::Duration;
 use eframe::egui::{self, Align, Color32, FontId, Layout, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 
 use crate::api::musicbrainz::{self, Candidate};
-use crate::api::tmdb;
+use crate::api::{openlibrary, tmdb};
 use crate::config;
 use crate::covers;
 use crate::db::Database;
@@ -35,7 +35,8 @@ const ROW_MARGIN: f32 = 10.0;
 const GRID_GAP: f32 = 14.0;
 const GRID_PAD: f32 = 8.0;
 const GRID_MIN_W_MUSIC: f32 = 210.0;
-const GRID_MIN_W_MOVIE: f32 = 180.0;
+/// Movies and books have portrait covers.
+const GRID_MIN_W_PORTRAIT: f32 = 180.0;
 /// Width of the add/edit form (also the width of the search results list).
 const FORM_W: f32 = 540.0;
 
@@ -95,6 +96,7 @@ struct Pending {
 enum Found {
     Music(Vec<Candidate>),
     Movies(Vec<tmdb::Candidate>),
+    Books(Vec<openlibrary::Candidate>),
 }
 
 /// State of the online search in the add/edit form.
@@ -103,6 +105,7 @@ struct Lookup {
     rx: Option<mpsc::Receiver<Result<Found, String>>>,
     music: Vec<Candidate>,
     movies: Vec<tmdb::Candidate>,
+    books: Vec<openlibrary::Candidate>,
     /// Text under the search button; the flag marks an error.
     message: Option<(String, bool)>,
     /// TMDB key field is open, with what has been typed so far.
@@ -116,12 +119,13 @@ impl Lookup {
     }
 
     fn has_results(&self) -> bool {
-        !self.music.is_empty() || !self.movies.is_empty()
+        !self.music.is_empty() || !self.movies.is_empty() || !self.books.is_empty()
     }
 
     fn clear_results(&mut self) {
         self.music.clear();
         self.movies.clear();
+        self.books.clear();
     }
 
     fn is_idle(&self) -> bool {
@@ -149,6 +153,13 @@ impl Lookup {
             parts.extend(c.year.map(|y| y.to_string()));
             parts.extend(c.original_title.clone());
             out.push((c.title.clone(), join(parts)));
+        }
+        for c in &self.books {
+            let head = if c.authors.is_empty() { c.title.clone() } else { format!("{}  \u{2014}  {}", c.title, c.authors) };
+            let mut parts: Vec<String> = Vec::new();
+            parts.extend(c.first_year.map(|y| format!("first published {y}")));
+            parts.extend(c.isbn.clone().map(|i| format!("ISBN {i}")));
+            out.push((head, join(parts)));
         }
         out
     }
@@ -227,7 +238,8 @@ impl LibraryApp {
         self.form = Some(form);
     }
 
-    /// Starts a search from the form: MusicBrainz for music, TMDB for movies and series.
+    /// Starts a search from the form: MusicBrainz for music, TMDB for movies and series,
+    /// Open Library for books.
     fn start_search(&mut self, form: &Form) {
         self.lookup.clear_results();
         self.lookup.message = None;
@@ -238,6 +250,14 @@ impl LibraryApp {
                 Ok(query) => {
                     thread::spawn(move || {
                         let _ = tx.send(musicbrainz::search(&query).map(Found::Music));
+                    });
+                }
+            },
+            Category::Book => match openlibrary::build_query(&form.barcode, &form.title, &form.creator) {
+                Err(e) => return self.lookup.message = Some((e, true)),
+                Ok(query) => {
+                    thread::spawn(move || {
+                        let _ = tx.send(openlibrary::search(&query).map(Found::Books));
                     });
                 }
             },
@@ -293,6 +313,7 @@ impl LibraryApp {
                 match res {
                     Ok(Found::Music(list)) => self.lookup.music = list,
                     Ok(Found::Movies(list)) => self.lookup.movies = list,
+                    Ok(Found::Books(list)) => self.lookup.books = list,
                     Err(e) => self.lookup.message = Some((e, true)),
                 }
                 if !self.lookup.has_results() && self.lookup.message.is_none() {
@@ -304,8 +325,8 @@ impl LibraryApp {
 
     fn tabs_ui(&mut self, ui: &mut egui::Ui) {
         let mut new_tab = self.tab;
-        ui.columns(2, |cols| {
-            let tabs = [(Category::Music, "CD"), (Category::Movie, "DVD / BLU-RAY")];
+        ui.columns(3, |cols| {
+            let tabs = [(Category::Music, "CD"), (Category::Movie, "DVD / BLU-RAY"), (Category::Book, "BOOKS")];
             for (i, (cat, label)) in tabs.into_iter().enumerate() {
                 let ui = &mut cols[i];
                 let selected = self.tab == cat;
@@ -356,7 +377,7 @@ impl LibraryApp {
         let tab = self.tab;
         let list_cover = match tab {
             Category::Music => Vec2::splat(COVER_H),
-            Category::Movie => Vec2::new(MOVIE_COVER_W, COVER_H),
+            Category::Movie | Category::Book => Vec2::new(MOVIE_COVER_W, COVER_H),
         };
         let view = self.view;
         let mut open: Option<i64> = None;
@@ -378,13 +399,13 @@ impl LibraryApp {
                 ViewMode::Grid => {
                     // Spare room for the scroll bar so the last column is never clipped.
                     let avail = (ui.available_width() - 16.0).max(GRID_MIN_W_MUSIC);
-                    let min_w = if tab == Category::Music { GRID_MIN_W_MUSIC } else { GRID_MIN_W_MOVIE };
+                    let min_w = if tab == Category::Music { GRID_MIN_W_MUSIC } else { GRID_MIN_W_PORTRAIT };
                     let cols = (((avail + GRID_GAP) / (min_w + GRID_GAP)).floor() as usize).max(1);
                     let card_w = ((avail - GRID_GAP * (cols - 1) as f32) / cols as f32).floor();
                     let cover_w = card_w - 2.0 * (GRID_PAD + 1.0);
                     let cover = match tab {
                         Category::Music => Vec2::splat(cover_w),
-                        Category::Movie => Vec2::new(cover_w, (cover_w * 1.5).round()),
+                        Category::Movie | Category::Book => Vec2::new(cover_w, (cover_w * 1.5).round()),
                     };
                     ui.spacing_mut().item_spacing = Vec2::splat(GRID_GAP);
                     for chunk in self.rows.chunks(cols) {
@@ -429,10 +450,18 @@ impl LibraryApp {
                 let picked = match form.category {
                     Category::Music => self.lookup.music.get(i).map(|c| form.apply_candidate(c)),
                     Category::Movie => self.lookup.movies.get(i).map(|c| form.apply_tmdb(c)),
+                    Category::Book => self.lookup.books.get(i).map(|c| form.apply_openlibrary(c)),
                 };
                 if picked.is_some() {
                     self.lookup.clear_results();
-                    self.lookup.message = Some(("Filled in. The cover is downloaded when you press Save.".into(), false));
+                    let text = match form.category {
+                        Category::Book => {
+                            "Filled in. The year is the first publication year, check it against your edition. \
+                             The cover is downloaded when you press Save."
+                        }
+                        _ => "Filled in. The cover is downloaded when you press Save.",
+                    };
+                    self.lookup.message = Some((text.into(), false));
                 }
                 self.form = Some(form);
             }
@@ -556,14 +585,14 @@ impl LibraryApp {
                         self.finish_save(form, data);
                     }
                     Err(e) => {
-                        let from_catalog = pending
-                            .data
-                            .cover_path
-                            .as_deref()
-                            .is_some_and(|u| {
-                                u.starts_with("https://coverartarchive.org/") || u.starts_with("https://image.tmdb.org/")
-                            });
-                        if e == covers::NOT_FOUND && from_catalog {
+                        let url = pending.data.cover_path.as_deref().unwrap_or("");
+                        let from_catalog = url.starts_with("https://coverartarchive.org/")
+                            || url.starts_with("https://image.tmdb.org/")
+                            || url.starts_with(openlibrary::COVERS_HOST);
+                        // Open Library may answer a missing cover with a blank non-JPEG image
+                        // instead of 404 (not documented either way), so that counts as a miss too.
+                        let blank_placeholder = e == covers::NOT_SUPPORTED && url.starts_with(openlibrary::COVERS_HOST);
+                        if (e == covers::NOT_FOUND || blank_placeholder) && from_catalog {
                             // A catalog may have no art for the item: save it without a new cover.
                             let mut data = pending.data;
                             data.cover_path = form.original_cover.clone();
@@ -790,7 +819,7 @@ fn form_ui(ui: &mut egui::Ui, f: &mut Form, lookup: &mut Lookup, has_key: bool) 
     ui.set_min_width(FORM_W);
     ui.set_max_width(FORM_W);
     let mut action = FormAction::None;
-    let music = f.category == Category::Music;
+    let category = f.category;
     let mut formats = formats_for(f.category);
     if !formats.contains(&f.format) {
         formats.push(f.format.clone()); // keep unknown formats editable
@@ -799,14 +828,18 @@ fn form_ui(ui: &mut egui::Ui, f: &mut Form, lookup: &mut Lookup, has_key: bool) 
 
     let busy = f.busy;
     ui.add_enabled_ui(!busy, |ui| {
-    search_ui(ui, lookup, music, has_key, &mut action);
+    search_ui(ui, lookup, category, has_key, &mut action);
     ui.add_space(6.0);
     egui::Grid::new("item_form").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
         ui.label("Title");
         ui.add(egui::TextEdit::singleline(&mut f.title).desired_width(340.0));
         ui.end_row();
 
-        ui.label(if music { "Artist" } else { "Director" });
+        ui.label(match category {
+            Category::Music => "Artist",
+            Category::Movie => "Director",
+            Category::Book => "Author",
+        });
         ui.add(egui::TextEdit::singleline(&mut f.creator).desired_width(340.0));
         ui.end_row();
 
@@ -814,7 +847,11 @@ fn form_ui(ui: &mut egui::Ui, f: &mut Form, lookup: &mut Lookup, has_key: bool) 
         ui.add(egui::TextEdit::singleline(&mut f.year).desired_width(80.0));
         ui.end_row();
 
-        ui.label(if music { "Label" } else { "Studio" });
+        ui.label(match category {
+            Category::Music => "Label",
+            Category::Movie => "Studio",
+            Category::Book => "Publisher",
+        });
         ui.add(egui::TextEdit::singleline(&mut f.label_or_studio).desired_width(340.0));
         ui.end_row();
 
@@ -860,7 +897,7 @@ fn form_ui(ui: &mut egui::Ui, f: &mut Form, lookup: &mut Lookup, has_key: bool) 
         });
         ui.end_row();
 
-        ui.label("Barcode");
+        ui.label(if category == Category::Book { "ISBN" } else { "Barcode" });
         ui.add(egui::TextEdit::singleline(&mut f.barcode).desired_width(200.0));
         ui.end_row();
 
@@ -910,18 +947,27 @@ fn form_ui(ui: &mut egui::Ui, f: &mut Form, lookup: &mut Lookup, has_key: bool) 
 }
 
 /// "Find online" block at the top of the form: button, key field (TMDB), status line, results.
-fn search_ui(ui: &mut egui::Ui, lookup: &mut Lookup, music: bool, has_key: bool, action: &mut FormAction) {
+fn search_ui(ui: &mut egui::Ui, lookup: &mut Lookup, category: Category, has_key: bool, action: &mut FormAction) {
+    let movie = category == Category::Movie;
     ui.horizontal(|ui| {
-        let label = if music { "Find online (MusicBrainz)" } else { "Find online (TMDB)" };
+        let label = match category {
+            Category::Music => "Find online (MusicBrainz)",
+            Category::Movie => "Find online (TMDB)",
+            Category::Book => "Find online (Open Library)",
+        };
         if ui.add_enabled(!lookup.searching(), egui::Button::new(label)).clicked() {
             *action = FormAction::Search;
         }
         if lookup.searching() {
             ui.spinner();
         }
-        let hint = if music { "Uses the Barcode, or Title + Artist" } else { "Movies and series, by Title" };
+        let hint = match category {
+            Category::Music => "Uses the Barcode, or Title + Artist",
+            Category::Movie => "Movies and series, by Title",
+            Category::Book => "Uses the ISBN, or Title + Author",
+        };
         ui.label(RichText::new(hint).size(13.0).color(TEXT_DIM));
-        if !music && has_key {
+        if movie && has_key {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.small_button("API key").clicked() {
                     *action = FormAction::ToggleKey;
@@ -929,7 +975,7 @@ fn search_ui(ui: &mut egui::Ui, lookup: &mut Lookup, music: bool, has_key: bool,
             });
         }
     });
-    if !music && (lookup.editing_key || !has_key) {
+    if movie && (lookup.editing_key || !has_key) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.label("TMDB API key");
@@ -973,8 +1019,15 @@ fn search_ui(ui: &mut egui::Ui, lookup: &mut Lookup, music: bool, has_key: bool,
             }
         });
     }
-    if !music {
-        ui.add_space(4.0);
-        ui.label(RichText::new(tmdb::ATTRIBUTION).size(11.0).color(Color32::from_gray(110)));
+    match category {
+        Category::Music => {}
+        Category::Movie => {
+            ui.add_space(4.0);
+            ui.label(RichText::new(tmdb::ATTRIBUTION).size(11.0).color(Color32::from_gray(110)));
+        }
+        Category::Book => {
+            ui.add_space(4.0);
+            ui.hyperlink_to(RichText::new(openlibrary::CREDIT).size(11.0), openlibrary::SITE);
+        }
     }
 }
