@@ -1,0 +1,221 @@
+//! Add/edit form state and its text <-> data conversion. No UI code here.
+
+use crate::models::{Category, Format, Item, ItemData, Status};
+
+/// Currency pre-filled in new items. Change here if another default is needed.
+pub const DEFAULT_CURRENCY: &str = "EUR";
+
+/// Formats offered in the form for a category.
+pub fn formats_for(category: Category) -> Vec<Format> {
+    match category {
+        Category::Music => vec![Format::Cd],
+        Category::Movie => vec![Format::Dvd, Format::BluRay, Format::Uhd4k],
+    }
+}
+
+/// Parses "12.99" or "12,99" into minor units. Empty input means no price.
+pub fn parse_price(input: &str) -> Result<Option<i64>, String> {
+    let s = input.trim().replace(',', ".");
+    if s.is_empty() {
+        return Ok(None);
+    }
+    let bad = || "Invalid price, use a format like 12.99".to_string();
+    let (whole, frac) = s.split_once('.').unwrap_or((s.as_str(), ""));
+    let digits = |p: &str| p.chars().all(|c| c.is_ascii_digit());
+    if !digits(whole) || !digits(frac) || frac.len() > 2 || (whole.is_empty() && frac.is_empty()) {
+        return Err(bad());
+    }
+    let w: i64 = if whole.is_empty() { 0 } else { whole.parse().map_err(|_| bad())? };
+    let f: i64 = match frac.len() {
+        0 => 0,
+        1 => frac.parse::<i64>().map_err(|_| bad())? * 10,
+        _ => frac.parse::<i64>().map_err(|_| bad())?,
+    };
+    w.checked_mul(100).and_then(|v| v.checked_add(f)).map(Some).ok_or_else(bad)
+}
+
+/// "1999" + "EUR" -> "19.99 EUR".
+pub fn format_price(minor: i64, currency: Option<&str>) -> String {
+    let sign = if minor < 0 { "-" } else { "" };
+    let abs = minor.unsigned_abs();
+    let mut out = format!("{sign}{}.{:02}", abs / 100, abs % 100);
+    if let Some(c) = currency.filter(|c| !c.is_empty()) {
+        out.push(' ');
+        out.push_str(c);
+    }
+    out
+}
+
+fn opt(s: &str) -> Option<String> {
+    let t = s.trim();
+    if t.is_empty() {
+        None
+    } else {
+        Some(t.to_string())
+    }
+}
+
+/// Editable copy of an item, all fields as text for the UI.
+#[derive(Debug, Clone)]
+pub struct Form {
+    /// `None` for a new item.
+    pub id: Option<i64>,
+    pub category: Category,
+    pub format: Format,
+    pub status: Status,
+    pub title: String,
+    pub creator: String,
+    pub year: String,
+    pub label_or_studio: String,
+    pub barcode: String,
+    pub price: String,
+    pub currency: String,
+    pub url: String,
+    pub cover_path: String,
+    pub notes: String,
+    /// `external_id` is not editable by hand, but must survive an edit.
+    pub external_id: Option<String>,
+    pub error: Option<String>,
+    pub confirm_delete: bool,
+}
+
+impl Form {
+    pub fn new(category: Category) -> Self {
+        Self {
+            id: None,
+            category,
+            format: formats_for(category).remove(0),
+            status: Status::Owned,
+            title: String::new(),
+            creator: String::new(),
+            year: String::new(),
+            label_or_studio: String::new(),
+            barcode: String::new(),
+            price: String::new(),
+            currency: DEFAULT_CURRENCY.to_string(),
+            url: String::new(),
+            cover_path: String::new(),
+            notes: String::new(),
+            external_id: None,
+            error: None,
+            confirm_delete: false,
+        }
+    }
+
+    pub fn from_item(item: &Item) -> Self {
+        let d = &item.data;
+        let text = |o: &Option<String>| o.clone().unwrap_or_default();
+        Self {
+            id: Some(item.id),
+            category: d.category,
+            format: d.format.clone(),
+            status: d.status,
+            title: d.title.clone(),
+            creator: text(&d.creator),
+            year: d.year.map(|y| y.to_string()).unwrap_or_default(),
+            label_or_studio: text(&d.label_or_studio),
+            barcode: text(&d.barcode),
+            price: d.price_minor.map(|p| format_price(p, None)).unwrap_or_default(),
+            currency: text(&d.currency),
+            url: text(&d.url),
+            cover_path: text(&d.cover_path),
+            notes: text(&d.notes),
+            external_id: d.external_id.clone(),
+            error: None,
+            confirm_delete: false,
+        }
+    }
+
+    /// Validates the text fields and builds the data to store.
+    pub fn to_data(&self) -> Result<ItemData, String> {
+        let title = self.title.trim();
+        if title.is_empty() {
+            return Err("Title must not be empty".into());
+        }
+        let year = match self.year.trim() {
+            "" => None,
+            y => Some(y.parse::<i32>().map_err(|_| "Invalid year".to_string())?),
+        };
+        let price_minor = parse_price(&self.price)?;
+        let currency = opt(&self.currency).map(|c| c.to_uppercase());
+        if price_minor.is_some() && currency.is_none() {
+            return Err("Set a currency for the price".into());
+        }
+        Ok(ItemData {
+            category: self.category,
+            format: self.format.clone(),
+            status: self.status,
+            title: title.to_string(),
+            creator: opt(&self.creator),
+            year,
+            label_or_studio: opt(&self.label_or_studio),
+            barcode: opt(&self.barcode),
+            price_minor,
+            currency,
+            url: opt(&self.url),
+            cover_path: opt(&self.cover_path),
+            external_id: self.external_id.clone(),
+            notes: opt(&self.notes),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_prices() {
+        assert_eq!(parse_price("").unwrap(), None);
+        assert_eq!(parse_price("  ").unwrap(), None);
+        assert_eq!(parse_price("12").unwrap(), Some(1200));
+        assert_eq!(parse_price("12.99").unwrap(), Some(1299));
+        assert_eq!(parse_price("12,5").unwrap(), Some(1250));
+        assert_eq!(parse_price(".5").unwrap(), Some(50));
+        assert_eq!(parse_price("0.07").unwrap(), Some(7));
+    }
+
+    #[test]
+    fn rejects_bad_prices() {
+        for s in ["abc", "1.234", "-5", "1.2.3", ".", "1,299.00", "99999999999999999999"] {
+            assert!(parse_price(s).is_err(), "{s} should be rejected");
+        }
+    }
+
+    #[test]
+    fn formats_prices() {
+        assert_eq!(format_price(1999, Some("EUR")), "19.99 EUR");
+        assert_eq!(format_price(5, None), "0.05");
+        assert_eq!(format_price(1200, Some("")), "12.00");
+    }
+
+    #[test]
+    fn form_round_trip() {
+        let mut f = Form::new(Category::Movie);
+        f.title = "  Heat ".into();
+        f.price = "14,90".into();
+        f.currency = "eur".into();
+        f.year = "1995".into();
+        let d = f.to_data().unwrap();
+        assert_eq!(d.title, "Heat");
+        assert_eq!(d.price_minor, Some(1490));
+        assert_eq!(d.currency.as_deref(), Some("EUR"));
+        assert_eq!(d.year, Some(1995));
+        assert_eq!(d.format, Format::Dvd);
+        let item = Item { id: 1, added_at: String::new(), data: d };
+        assert_eq!(Form::from_item(&item).price, "14.90");
+    }
+
+    #[test]
+    fn form_validation() {
+        let mut f = Form::new(Category::Music);
+        assert!(f.to_data().is_err()); // empty title
+        f.title = "X".into();
+        f.year = "19x5".into();
+        assert!(f.to_data().is_err());
+        f.year.clear();
+        f.price = "9.99".into();
+        f.currency.clear();
+        assert!(f.to_data().is_err()); // price without currency
+    }
+}
