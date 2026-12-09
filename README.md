@@ -9,6 +9,8 @@ Items can be filled in online: music from MusicBrainz (by barcode or title) with
 
 The list can be searched and sorted, and the Spent button shows how much money has been spent per category (per currency, no conversion).
 
+Shortcuts: Ctrl+N adds an item, Ctrl+F jumps to search, Esc closes a window. The list can be roomy or compact, and your view options are remembered.
+
 The Backup menu exports the whole library (with covers) to one ZIP file and imports it back. Import only adds items and skips ones that are already in the library.
 
 Built with Rust and egui. Data is stored locally in SQLite.

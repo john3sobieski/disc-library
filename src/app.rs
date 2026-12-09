@@ -16,44 +16,120 @@ use crate::form::{format_price, formats_for, Form};
 use crate::models::{Category, Item, ItemData, Status};
 use crate::query::{self, SortKey};
 use crate::stats::{self, CategoryStats, Stats};
+use crate::theme::{self, outline, ACCENT, GOLD, GREEN, RED, ROW_FILL, ROW_STROKE, TEXT_DIM};
+use crate::chrome;
 
-// Palette: pure black background (OLED), muted accents.
-const GREEN: Color32 = Color32::from_rgb(95, 170, 125);
-const RED: Color32 = Color32::from_rgb(196, 98, 98);
-const GOLD: Color32 = Color32::from_rgb(214, 182, 96);
-const ACCENT: Color32 = Color32::from_rgb(110, 140, 190);
-const TEXT_DIM: Color32 = Color32::from_gray(150);
-const ROW_FILL: Color32 = Color32::from_gray(10);
-const ROW_STROKE: Color32 = Color32::from_gray(38);
-
-// List row geometry. Covers are big on purpose.
-const COVER_H: f32 = 190.0;
-const MOVIE_COVER_W: f32 = 127.0;
-/// Right-hand panel of a list row: price on top, status badge below, both centered.
-const RIGHT_W: f32 = 240.0;
+// List row geometry (sizes that depend on the density are in `Metrics`).
 const MIN_INFO_W: f32 = 220.0;
-const GAP: f32 = 18.0;
-const ROW_MARGIN: f32 = 10.0;
 // Grid geometry: the column count follows the window width, cards stretch to fill it.
 const GRID_GAP: f32 = 14.0;
 const GRID_PAD: f32 = 8.0;
 const GRID_MIN_W_MUSIC: f32 = 210.0;
 /// Movies and books have portrait covers.
 const GRID_MIN_W_PORTRAIT: f32 = 180.0;
+const GRID_MIN_W_MUSIC_COMPACT: f32 = 150.0;
+const GRID_MIN_W_PORTRAIT_COMPACT: f32 = 128.0;
 /// Width of the add/edit form (also the width of the search results list).
 const FORM_W: f32 = 540.0;
 /// Width of the "Money spent" window.
 const STATS_W: f32 = 460.0;
 
-/// One-pixel outline. The explicit f32 avoids the float literal fallback warning.
-fn outline(color: Color32) -> Stroke {
-    Stroke::new(1.0_f32, color)
-}
-
 #[derive(Clone, Copy, PartialEq)]
 enum ViewMode {
     List,
     Grid,
+}
+
+impl ViewMode {
+    fn id(self) -> &'static str {
+        match self {
+            ViewMode::List => "list",
+            ViewMode::Grid => "grid",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        match s {
+            "list" => Some(ViewMode::List),
+            "grid" => Some(ViewMode::Grid),
+            _ => None,
+        }
+    }
+}
+
+/// How much room each item takes. Roomy is the original big-cover look.
+#[derive(Clone, Copy, PartialEq)]
+enum Density {
+    Roomy,
+    Compact,
+}
+
+impl Density {
+    fn id(self) -> &'static str {
+        match self {
+            Density::Roomy => "roomy",
+            Density::Compact => "compact",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        match s {
+            "roomy" => Some(Density::Roomy),
+            "compact" => Some(Density::Compact),
+            _ => None,
+        }
+    }
+}
+
+/// Sizes of a list row for the chosen density.
+#[derive(Clone, Copy)]
+struct Metrics {
+    cover: Vec2,
+    title: f32,
+    creator: f32,
+    meta: f32,
+    price: f32,
+    pill_font: f32,
+    pill_pad: Vec2,
+    pill_gap: f32,
+    right_w: f32,
+    margin: f32,
+    gap: f32,
+    row_gap: f32,
+}
+
+fn metrics(density: Density, category: Category) -> Metrics {
+    let portrait = category != Category::Music;
+    match density {
+        Density::Roomy => Metrics {
+            cover: if portrait { Vec2::new(127.0, 190.0) } else { Vec2::splat(190.0) },
+            title: 28.0,
+            creator: 20.0,
+            meta: 16.0,
+            price: 30.0,
+            pill_font: 17.0,
+            pill_pad: Vec2::new(22.0, 7.0),
+            pill_gap: 14.0,
+            right_w: 240.0,
+            margin: 10.0,
+            gap: 18.0,
+            row_gap: 11.0,
+        },
+        Density::Compact => Metrics {
+            cover: if portrait { Vec2::new(56.0, 84.0) } else { Vec2::splat(84.0) },
+            title: 19.0,
+            creator: 15.0,
+            meta: 13.0,
+            price: 21.0,
+            pill_font: 13.0,
+            pill_pad: Vec2::new(12.0, 4.0),
+            pill_gap: 6.0,
+            right_w: 170.0,
+            margin: 6.0,
+            gap: 12.0,
+            row_gap: 6.0,
+        },
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -64,6 +140,23 @@ enum StatusFilter {
 }
 
 impl StatusFilter {
+    fn id(self) -> &'static str {
+        match self {
+            StatusFilter::All => "all",
+            StatusFilter::Owned => "owned",
+            StatusFilter::Wishlist => "wishlist",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        match s {
+            "all" => Some(StatusFilter::All),
+            "owned" => Some(StatusFilter::Owned),
+            "wishlist" => Some(StatusFilter::Wishlist),
+            _ => None,
+        }
+    }
+
     fn to_status(self) -> Option<Status> {
         match self {
             StatusFilter::All => None,
@@ -92,13 +185,13 @@ struct Row {
     cover_uri: Option<String>,
 }
 
-/// A save waiting for a cover download that runs in a background thread.
 /// A backup export or import running in a background thread.
 enum BackupTask {
     Export { rx: mpsc::Receiver<Result<ExportReport, String>>, path: PathBuf },
     Import(mpsc::Receiver<Result<ImportPlan, String>>),
 }
 
+/// A save waiting for a cover download that runs in a background thread.
 struct Pending {
     rx: mpsc::Receiver<Result<String, String>>,
     data: ItemData,
@@ -190,6 +283,7 @@ pub struct LibraryApp {
     tab: Category,
     filter: StatusFilter,
     view: ViewMode,
+    density: Density,
     form: Option<Form>,
     pending: Option<Pending>,
     lookup: Lookup,
@@ -199,34 +293,37 @@ pub struct LibraryApp {
     /// Result of the last backup action; the flag marks an error.
     notice: Option<(String, bool)>,
     error: Option<String>,
+    /// Accent the visuals were last built for.
+    applied_accent: Color32,
+    /// The view options as last written to `settings.json`.
+    saved_prefs: String,
+    focus_search: bool,
 }
 
 impl LibraryApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         egui_extras::install_image_loaders(&cc.egui_ctx);
-        cc.egui_ctx.set_visuals(oled_visuals());
-        cc.egui_ctx.style_mut(|style| {
-            // Larger default text; egui's stock sizes are tiny on big monitors.
-            style.text_styles.insert(egui::TextStyle::Body, FontId::proportional(16.0));
-            style.text_styles.insert(egui::TextStyle::Button, FontId::proportional(16.0));
-            style.text_styles.insert(egui::TextStyle::Small, FontId::proportional(13.0));
-        });
+        theme::apply_style(&cc.egui_ctx);
 
         let (db, error) = match Database::open(&config::db_path()) {
             Ok(db) => (Some(db), None),
             Err(e) => (None, Some(format!("Cannot open database: {e}"))),
         };
+        let saved = |key: &str| config::setting(key);
+        let tab = saved("ui_tab").and_then(|s| Category::parse(&s)).unwrap_or(Category::Music);
+        cc.egui_ctx.set_visuals(theme::visuals(theme::accent(tab)));
         let mut app = Self {
             db,
             all: Vec::new(),
             rows: Vec::new(),
             search: String::new(),
-            sort: SortKey::default(),
+            sort: saved("ui_sort").and_then(|s| SortKey::from_id(&s)).unwrap_or_default(),
             stats: Stats::default(),
             stats_open: false,
-            tab: Category::Music,
-            filter: StatusFilter::All,
-            view: ViewMode::List,
+            tab,
+            filter: saved("ui_filter").and_then(|s| StatusFilter::parse(&s)).unwrap_or(StatusFilter::All),
+            view: saved("ui_view").and_then(|s| ViewMode::parse(&s)).unwrap_or(ViewMode::List),
+            density: saved("ui_density").and_then(|s| Density::parse(&s)).unwrap_or(Density::Roomy),
             form: None,
             pending: None,
             lookup: Lookup::default(),
@@ -234,9 +331,63 @@ impl LibraryApp {
             backup: None,
             notice: None,
             error,
+            applied_accent: theme::accent(tab),
+            saved_prefs: String::new(),
+            focus_search: false,
         };
+        app.saved_prefs = app.prefs().iter().map(|(k, v)| format!("{k}={v};")).collect();
         app.reload();
         app
+    }
+
+    /// The view options that survive a restart.
+    fn prefs(&self) -> [(&'static str, String); 5] {
+        [
+            ("ui_tab", self.tab.as_str().to_string()),
+            ("ui_filter", self.filter.id().to_string()),
+            ("ui_view", self.view.id().to_string()),
+            ("ui_density", self.density.id().to_string()),
+            ("ui_sort", self.sort.id().to_string()),
+        ]
+    }
+
+    /// Writes the view options to `settings.json` when they changed.
+    fn save_prefs(&mut self) {
+        let prefs = self.prefs();
+        let joined: String = prefs.iter().map(|(k, v)| format!("{k}={v};")).collect();
+        if joined == self.saved_prefs {
+            return;
+        }
+        self.saved_prefs = joined;
+        let pairs: Vec<(&str, &str)> = prefs.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let _ = config::save_settings(&pairs);
+    }
+
+    /// Ctrl+F (search), Ctrl+N (add), Esc (close the open window).
+    fn handle_keys(&mut self, ctx: &egui::Context) {
+        let popup_open = ctx.memory(|m| m.any_popup_open());
+        let (find, add, esc) = ctx.input_mut(|i| {
+            (
+                i.consume_key(egui::Modifiers::COMMAND, egui::Key::F),
+                i.consume_key(egui::Modifiers::COMMAND, egui::Key::N),
+                // An open drop-down list gets Esc first.
+                !popup_open && i.consume_key(egui::Modifiers::NONE, egui::Key::Escape),
+            )
+        });
+        let modal = self.form.is_some() || self.stats_open;
+        if find && !modal {
+            self.focus_search = true;
+        }
+        if add && !modal {
+            self.open_form(Form::new(self.tab));
+        }
+        if esc {
+            if self.form.as_ref().is_some_and(|f| !f.busy) {
+                self.form = None;
+            } else if self.form.is_none() && self.stats_open {
+                self.stats_open = false;
+            }
+        }
     }
 
     fn reload(&mut self) {
@@ -468,15 +619,30 @@ impl LibraryApp {
             let tabs = [(Category::Music, "CD"), (Category::Movie, "DVD / BLU-RAY"), (Category::Book, "BOOKS")];
             for (i, (cat, label)) in tabs.into_iter().enumerate() {
                 let ui = &mut cols[i];
+                let accent = theme::accent(cat);
                 let selected = self.tab == cat;
-                let text = RichText::new(label)
-                    .size(18.0)
-                    .strong()
-                    .color(if selected { Color32::WHITE } else { TEXT_DIM });
-                let btn = egui::Button::new(text)
-                    .fill(if selected { Color32::from_gray(26) } else { Color32::BLACK })
-                    .stroke(outline(if selected { ACCENT } else { ROW_STROKE }));
-                if ui.add_sized([ui.available_width(), 46.0], btn).clicked() {
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 46.0), Sense::click());
+                let hovered = resp.hovered();
+                let fill = if selected {
+                    accent.gamma_multiply(0.14)
+                } else if hovered {
+                    Color32::from_gray(14)
+                } else {
+                    Color32::BLACK
+                };
+                let stroke = if selected { accent.gamma_multiply(0.8) } else { ROW_STROKE };
+                let text_color = if selected { Color32::WHITE } else if hovered { Color32::from_gray(200) } else { TEXT_DIM };
+                let painter = ui.painter();
+                painter.rect(rect, 10, fill, outline(stroke), egui::StrokeKind::Inside);
+                painter.text(rect.center(), egui::Align2::CENTER_CENTER, label, FontId::proportional(18.0), text_color);
+                if selected {
+                    let y = rect.bottom() - 3.0;
+                    painter.line_segment(
+                        [Pos2::new(rect.left() + 18.0, y), Pos2::new(rect.right() - 18.0, y)],
+                        Stroke::new(2.5_f32, accent),
+                    );
+                }
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     new_tab = cat;
                 }
             }
@@ -491,27 +657,29 @@ impl LibraryApp {
     }
 
     fn toolbar_ui(&mut self, ui: &mut egui::Ui) {
+        let accent = theme::accent(self.tab);
         let prev = self.filter;
         let (mut do_export, mut do_import) = (false, false);
+        // First row: what to show on the left, actions on the right.
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.filter, StatusFilter::All, "All");
-            ui.selectable_value(&mut self.filter, StatusFilter::Owned, "Owned");
-            ui.selectable_value(&mut self.filter, StatusFilter::Wishlist, "Wishlist");
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (f, label) in [(StatusFilter::All, "All"), (StatusFilter::Owned, "Owned"), (StatusFilter::Wishlist, "Wishlist")] {
+                if theme::seg(ui, self.filter == f, label, accent).clicked() {
+                    self.filter = f;
+                }
+            }
+            ui.add_space(10.0);
             ui.label(RichText::new(self.count_text()).color(TEXT_DIM));
-            ui.separator();
-            ui.selectable_value(&mut self.view, ViewMode::List, "List");
-            ui.selectable_value(&mut self.view, ViewMode::Grid, "Grid");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let add = egui::Button::new(RichText::new("+ Add").size(16.0));
-                if ui.add(add).clicked() {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if theme::primary_button(ui, "+ Add", accent).on_hover_text("Add an item (Ctrl+N)").clicked() {
                     self.open_form(Form::new(self.tab));
                 }
-                let spent = egui::Button::new(RichText::new("Spent").size(16.0));
-                if ui.add(spent).on_hover_text("Money spent, per category").clicked() {
+                if ui.button("Spent").on_hover_text("Money spent, per category").clicked() {
                     self.stats_open = !self.stats_open;
                 }
                 ui.add_enabled_ui(self.backup.is_none() && self.db.is_some(), |ui| {
-                    ui.menu_button(RichText::new("Backup").size(16.0), |ui| {
+                    ui.menu_button("Backup", |ui| {
                         if ui.button("Export backup...").clicked() {
                             ui.close_menu();
                             do_export = true;
@@ -530,22 +698,48 @@ impl LibraryApp {
         if do_import {
             self.start_import();
         }
-        ui.add_space(6.0);
+        ui.add_space(8.0);
+        // Second row: search and sorting on the left, how the list looks on the right.
         let (prev_search, prev_sort) = (self.search.clone(), self.sort);
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search this tab").desired_width(320.0))
-                .on_hover_text(
-                    "Title, artist / director / author, label / studio / publisher, barcode / ISBN and notes. \
-                     All words must match.",
-                );
+            let search_id = egui::Id::new("search_box");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.search)
+                    .id(search_id)
+                    .hint_text("Search this tab (Ctrl+F)")
+                    .margin(egui::Margin::symmetric(8, 7))
+                    .desired_width(320.0),
+            )
+            .on_hover_text(
+                "Title, artist / director / author, label / studio / publisher, barcode / ISBN and notes. \
+                 All words must match.",
+            );
+            if self.focus_search {
+                ui.memory_mut(|m| m.request_focus(search_id));
+                self.focus_search = false;
+            }
             if !self.search.is_empty() && ui.small_button("Clear").clicked() {
                 self.search.clear();
             }
-            ui.separator();
+            ui.add_space(6.0);
             ui.label(RichText::new("Sort").color(TEXT_DIM));
             egui::ComboBox::from_id_salt("sort").selected_text(self.sort.label()).show_ui(ui, |ui| {
                 for key in SortKey::ALL {
                     ui.selectable_value(&mut self.sort, key, key.label());
+                }
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for (d, label) in [(Density::Compact, "Compact"), (Density::Roomy, "Roomy")] {
+                    if theme::seg(ui, self.density == d, label, accent).clicked() {
+                        self.density = d;
+                    }
+                }
+                ui.add_space(10.0);
+                for (v, label) in [(ViewMode::Grid, "Grid"), (ViewMode::List, "List")] {
+                    if theme::seg(ui, self.view == v, label, accent).clicked() {
+                        self.view = v;
+                    }
                 }
             });
         });
@@ -557,38 +751,103 @@ impl LibraryApp {
         }
     }
 
+    /// Error and backup messages as small framed lines above the list.
+    fn messages_ui(&mut self, ui: &mut egui::Ui) {
+        fn chip(ui: &mut egui::Ui, text: &str, color: Color32, dismiss: bool) -> bool {
+            let mut clicked = false;
+            egui::Frame::new()
+                .fill(color.gamma_multiply(0.10))
+                .stroke(outline(color.gamma_multiply(0.45)))
+                .corner_radius(8)
+                .inner_margin(egui::Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(text).color(color));
+                        if dismiss && ui.small_button("Dismiss").clicked() {
+                            clicked = true;
+                        }
+                    });
+                });
+            ui.add_space(6.0);
+            clicked
+        }
+        if let Some(err) = &self.error {
+            chip(ui, err, RED, false);
+        }
+        let accent = theme::accent(self.tab);
+        let mut dismiss = false;
+        if let Some((text, is_error)) = &self.notice {
+            let color = if *is_error { RED } else { accent };
+            dismiss = chip(ui, text, color, self.backup.is_none());
+        }
+        if dismiss {
+            self.notice = None;
+        }
+    }
+
     fn list_ui(&mut self, ui: &mut egui::Ui) {
         let tab = self.tab;
-        let list_cover = match tab {
-            Category::Music => Vec2::splat(COVER_H),
-            Category::Movie | Category::Book => Vec2::new(MOVIE_COVER_W, COVER_H),
-        };
+        let accent = theme::accent(tab);
+        let m = metrics(self.density, tab);
+        let compact = self.density == Density::Compact;
         let view = self.view;
         let mut open: Option<i64> = None;
+        let (mut want_add, mut clear_search) = (false, false);
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
             if self.rows.is_empty() {
-                ui.add_space(40.0);
+                let (noun, glyph) = match tab {
+                    Category::Music => ("CDs", "CD"),
+                    Category::Movie => ("movies or series", "DVD"),
+                    Category::Book => ("books", "BOOK"),
+                };
+                let no_matches = !self.all.is_empty();
+                let (headline, hint) = if no_matches {
+                    (format!("No matches for \u{201C}{}\u{201D}", self.search.trim()), "Try fewer words, or clear the search.".to_string())
+                } else if self.filter != StatusFilter::All {
+                    let which = if self.filter == StatusFilter::Owned { "Owned" } else { "Wishlist" };
+                    (format!("Nothing marked {which} here"), "Switch the filter to All to see everything in this tab.".to_string())
+                } else {
+                    (format!("No {noun} yet"), "Add one by hand, or use Find online in the form to fill it in for you.".to_string())
+                };
+                ui.add_space(60.0);
                 ui.vertical_centered(|ui| {
-                    let text = if self.all.is_empty() {
-                        "Nothing here yet. Press + Add."
-                    } else {
-                        "No matches. Change or clear the search."
-                    };
-                    ui.label(RichText::new(text).size(16.0).color(TEXT_DIM));
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(88.0), Sense::hover());
+                    let painter = ui.painter();
+                    painter.circle_filled(rect.center(), 42.0, accent.gamma_multiply(0.10));
+                    painter.circle_stroke(rect.center(), 42.0, Stroke::new(2.0_f32, accent.gamma_multiply(0.6)));
+                    painter.text(rect.center(), egui::Align2::CENTER_CENTER, glyph, FontId::proportional(22.0), accent);
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(headline).size(22.0).strong().color(Color32::WHITE));
+                    ui.label(RichText::new(hint).size(16.0).color(TEXT_DIM));
+                    ui.add_space(8.0);
+                    if no_matches {
+                        if ui.button("Clear search").clicked() {
+                            clear_search = true;
+                        }
+                    } else if self.filter == StatusFilter::All && theme::primary_button(ui, "+ Add item", accent).clicked() {
+                        want_add = true;
+                    }
                 });
             }
             match view {
                 ViewMode::List => {
                     for row in &self.rows {
-                        if row_ui(ui, row, list_cover) {
+                        if row_ui(ui, row, &m, accent) {
                             open = Some(row.item.id);
                         }
                     }
                 }
                 ViewMode::Grid => {
                     // Spare room for the scroll bar so the last column is never clipped.
-                    let avail = (ui.available_width() - 16.0).max(GRID_MIN_W_MUSIC);
-                    let min_w = if tab == Category::Music { GRID_MIN_W_MUSIC } else { GRID_MIN_W_PORTRAIT };
+                    let avail = (ui.available_width() - 16.0).max(GRID_MIN_W_MUSIC_COMPACT);
+                    let min_w = match (tab == Category::Music, compact) {
+                        (true, false) => GRID_MIN_W_MUSIC,
+                        (true, true) => GRID_MIN_W_MUSIC_COMPACT,
+                        (false, false) => GRID_MIN_W_PORTRAIT,
+                        (false, true) => GRID_MIN_W_PORTRAIT_COMPACT,
+                    };
                     let cols = (((avail + GRID_GAP) / (min_w + GRID_GAP)).floor() as usize).max(1);
                     let card_w = ((avail - GRID_GAP * (cols - 1) as f32) / cols as f32).floor();
                     let cover_w = card_w - 2.0 * (GRID_PAD + 1.0);
@@ -600,7 +859,7 @@ impl LibraryApp {
                     for chunk in self.rows.chunks(cols) {
                         ui.horizontal(|ui| {
                             for row in chunk {
-                                if card_ui(ui, row, cover) {
+                                if card_ui(ui, row, cover, compact, accent) {
                                     open = Some(row.item.id);
                                 }
                             }
@@ -609,6 +868,13 @@ impl LibraryApp {
                 }
             }
         });
+        if want_add {
+            self.open_form(Form::new(self.tab));
+        }
+        if clear_search {
+            self.search.clear();
+            self.apply_view();
+        }
         if let Some(id) = open {
             if let Some(r) = self.rows.iter().find(|r| r.item.id == id) {
                 let form = Form::from_item(&r.item);
@@ -621,12 +887,20 @@ impl LibraryApp {
         let Some(mut form) = self.form.take() else { return };
         let mut action = FormAction::None;
         let title = if form.id.is_some() { "Edit item" } else { "Add item" };
+        let accent = theme::accent(form.category);
         egui::Window::new(title)
+            .title_bar(false)
+            .frame(theme::window_frame())
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                action = form_ui(ui, &mut form, &mut self.lookup, self.tmdb_key.is_some());
+                ui.set_width(FORM_W);
+                let closed = theme::window_header(ui, title, accent);
+                action = form_ui(ui, &mut form, &mut self.lookup, self.tmdb_key.is_some(), accent);
+                if closed && !form.busy && matches!(action, FormAction::None) {
+                    action = FormAction::Cancel;
+                }
             });
 
         match action {
@@ -691,32 +965,30 @@ impl LibraryApp {
         if !self.stats_open {
             return;
         }
-        let mut open = true;
         let mut close = false;
         egui::Window::new("Money spent")
-            .open(&mut open)
+            .title_bar(false)
+            .frame(theme::window_frame())
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 ui.set_width(STATS_W);
                 ui.spacing_mut().item_spacing.y = 8.0;
+                close = theme::window_header(ui, "Money spent", ACCENT);
                 let s = &self.stats;
-                stats_block(ui, "Music", s.category(Category::Music));
-                stats_block(ui, "Movies & series", s.category(Category::Movie));
-                stats_block(ui, "Books", s.category(Category::Book));
+                stats_block(ui, "Music", s.category(Category::Music), theme::accent(Category::Music));
+                stats_block(ui, "Movies & series", s.category(Category::Movie), theme::accent(Category::Movie));
+                stats_block(ui, "Books", s.category(Category::Book), theme::accent(Category::Book));
                 ui.separator();
-                stats_block(ui, "All categories", &s.overall());
+                stats_block(ui, "All categories", &s.overall(), ACCENT);
                 ui.label(
                     RichText::new("Only items marked Owned count as spent. Currencies are never converted.")
                         .size(12.0)
                         .color(TEXT_DIM),
                 );
-                if ui.button("Close").clicked() {
-                    close = true;
-                }
             });
-        self.stats_open = open && !close;
+        self.stats_open = !close;
     }
 
     /// Handles the cover (download, copy into the cache or keep) and then stores the item.
@@ -839,33 +1111,29 @@ impl eframe::App for LibraryApp {
         if self.form.is_none() && !self.lookup.is_idle() {
             self.lookup = Lookup::default();
         }
+        self.handle_keys(ctx);
+        let accent = theme::accent(self.tab);
+        if accent != self.applied_accent {
+            ctx.set_visuals(theme::visuals(accent));
+            self.applied_accent = accent;
+        }
+        chrome::title_bar(ctx, accent);
         let panel = egui::Frame::new().fill(Color32::BLACK).inner_margin(16);
         egui::CentralPanel::default().frame(panel).show(ctx, |ui| {
             self.tabs_ui(ui);
             ui.add_space(10.0);
             self.toolbar_ui(ui);
             ui.add_space(10.0);
-            if let Some(err) = &self.error {
-                ui.colored_label(RED, err);
-                ui.add_space(6.0);
-            }
-            let mut dismiss = false;
-            if let Some((text, is_error)) = &self.notice {
-                ui.horizontal(|ui| {
-                    ui.colored_label(if *is_error { RED } else { TEXT_DIM }, text);
-                    if self.backup.is_none() && ui.small_button("Dismiss").clicked() {
-                        dismiss = true;
-                    }
-                });
-                ui.add_space(6.0);
-            }
-            if dismiss {
-                self.notice = None;
-            }
+            self.messages_ui(ui);
             self.list_ui(ui);
         });
+        if self.form.is_some() || self.stats_open {
+            theme::modal_backdrop(ctx, chrome::TITLE_H);
+        }
         self.form_window(ctx);
         self.stats_window(ctx);
+        self.save_prefs();
+        chrome::edges(ctx);
     }
 }
 
@@ -911,16 +1179,6 @@ fn import_summary(p: &ImportPlan) -> String {
     parts.join(" ")
 }
 
-fn oled_visuals() -> egui::Visuals {
-    let mut v = egui::Visuals::dark();
-    v.panel_fill = Color32::BLACK;
-    v.extreme_bg_color = Color32::BLACK;
-    v.faint_bg_color = Color32::from_gray(12);
-    v.window_fill = Color32::from_gray(8);
-    v.window_stroke = outline(Color32::from_gray(50));
-    v.selection.bg_fill = Color32::from_rgb(55, 80, 120);
-    v
-}
 
 fn status_style(status: Status) -> (&'static str, Color32) {
     match status {
@@ -930,16 +1188,20 @@ fn status_style(status: Status) -> (&'static str, Color32) {
 }
 
 /// One block of the "Money spent" window: spent amounts (gold), item counts, wishlist total.
-fn stats_block(ui: &mut egui::Ui, title: &str, c: &CategoryStats) {
+fn stats_block(ui: &mut egui::Ui, title: &str, c: &CategoryStats, accent: Color32) {
     egui::Frame::new()
         .fill(ROW_FILL)
-        .stroke(outline(ROW_STROKE))
+        .stroke(outline(accent.gamma_multiply(0.35)))
         .corner_radius(10)
         .inner_margin(12)
         .show(ui, |ui| {
             ui.set_width(STATS_W - 26.0);
             ui.spacing_mut().item_spacing.y = 3.0;
-            ui.label(RichText::new(title).size(18.0).strong().color(Color32::WHITE));
+            ui.horizontal(|ui| {
+                let (dot, _) = ui.allocate_exact_size(Vec2::new(10.0, 22.0), Sense::hover());
+                ui.painter().circle_filled(dot.center(), 4.0, accent);
+                ui.label(RichText::new(title).size(18.0).strong().color(Color32::WHITE));
+            });
             let spent = stats::lines(&c.spent);
             if spent.is_empty() {
                 ui.label(RichText::new("\u{2014}").size(24.0).color(TEXT_DIM));
@@ -953,10 +1215,10 @@ fn stats_block(ui: &mut egui::Ui, title: &str, c: &CategoryStats) {
             }
             ui.label(RichText::new(owned).size(14.0).color(TEXT_DIM));
             if c.wishlist_count > 0 {
-                let mut text = format!("Wishlist: {} items", c.wishlist_count);
+                let mut text = format!("Wishlist: {}", plural(c.wishlist_count, "item", "items"));
                 let sums = stats::lines(&c.wishlist);
                 if !sums.is_empty() {
-                    text = format!("Wishlist: {}  ({} items", sums.join(" + "), c.wishlist_count);
+                    text = format!("Wishlist: {}  ({}", sums.join(" + "), plural(c.wishlist_count, "item", "items"));
                     if c.wishlist_unpriced > 0 {
                         text.push_str(&format!(", {} without a price", c.wishlist_unpriced));
                     }
@@ -1002,46 +1264,48 @@ fn price_galley(ui: &egui::Ui, d: &ItemData, font: f32) -> (Arc<egui::Galley>, C
 }
 
 /// Right-hand panel of a list row: price, and the status badge under it, centered together.
-fn right_panel_ui(ui: &mut egui::Ui, d: &ItemData) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(RIGHT_W, COVER_H), Sense::hover());
-    let (price, price_color) = price_galley(ui, d, 30.0);
-    let pill = Pill::new(ui, d.status, 17.0, Vec2::new(22.0, 7.0));
-    let space = 14.0;
-    let top = rect.center().y - (price.size().y + space + pill.size.y) / 2.0;
+fn right_panel_ui(ui: &mut egui::Ui, d: &ItemData, m: &Metrics) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(m.right_w, m.cover.y), Sense::hover());
+    let (price, price_color) = price_galley(ui, d, m.price);
+    let pill = Pill::new(ui, d.status, m.pill_font, m.pill_pad);
+    let top = rect.center().y - (price.size().y + m.pill_gap + pill.size.y) / 2.0;
     let painter = ui.painter();
     // Thin divider between the info block and the panel.
-    painter.vline(rect.left() - GAP / 2.0, (rect.top() + 14.0)..=(rect.bottom() - 14.0), outline(ROW_STROKE));
+    let inset = (m.cover.y * 0.075).max(6.0);
+    painter.vline(rect.left() - m.gap / 2.0, (rect.top() + inset)..=(rect.bottom() - inset), outline(ROW_STROKE));
     painter.galley(Pos2::new(rect.center().x - price.size().x / 2.0, top), price.clone(), price_color);
-    pill.paint(ui, Pos2::new(rect.center().x - pill.size.x / 2.0, top + price.size().y + space));
+    pill.paint(ui, Pos2::new(rect.center().x - pill.size.x / 2.0, top + price.size().y + m.pill_gap));
 }
 
 /// Draws one list row. Returns true if the row was clicked.
-fn row_ui(ui: &mut egui::Ui, row: &Row, cover: Vec2) -> bool {
+fn row_ui(ui: &mut egui::Ui, row: &Row, m: &Metrics, accent: Color32) -> bool {
     let d = &row.item.data;
     // Approximate inner width: frame margin and stroke on both sides.
-    let inner_w = ui.available_width() - 2.0 * (ROW_MARGIN + 1.0);
+    let inner_w = ui.available_width() - 2.0 * (m.margin + 1.0);
     // Columns: cover | info (takes what is left) | right panel (price + status).
-    let info_w = (inner_w - cover.x - RIGHT_W - 2.0 * GAP).max(MIN_INFO_W);
+    let info_w = (inner_w - m.cover.x - m.right_w - 2.0 * m.gap).max(MIN_INFO_W);
 
     let frame = egui::Frame::new()
         .fill(ROW_FILL)
         .stroke(outline(ROW_STROKE))
         .corner_radius(10)
-        .inner_margin(ROW_MARGIN as i8);
+        .inner_margin(m.margin as i8);
     let out = frame.show(ui, |ui| {
         ui.set_width(inner_w);
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = GAP;
-            cover_ui(ui, row, cover);
+            ui.spacing_mut().item_spacing.x = m.gap;
+            cover_ui(ui, row, m.cover, accent);
 
-            // Title block.
-            ui.allocate_ui_with_layout(Vec2::new(info_w, COVER_H), Layout::top_down(Align::LEFT), |ui| {
-                ui.set_min_size(Vec2::new(info_w, COVER_H));
-                ui.add_space((COVER_H - 100.0) / 2.0);
+            // Title block, centered vertically next to the cover.
+            ui.allocate_ui_with_layout(Vec2::new(info_w, m.cover.y), Layout::top_down(Align::LEFT), |ui| {
+                ui.set_min_size(Vec2::new(info_w, m.cover.y));
+                ui.spacing_mut().item_spacing.y = 3.0;
+                let text_h = (m.title + m.creator + m.meta) * 1.25 + 8.0;
+                ui.add_space(((m.cover.y - text_h) / 2.0).max(0.0));
                 let line = |text: RichText| egui::Label::new(text).wrap_mode(egui::TextWrapMode::Truncate);
-                ui.add(line(RichText::new(&d.title).size(28.0).strong().color(Color32::WHITE)));
+                ui.add(line(RichText::new(&d.title).size(m.title).strong().color(Color32::WHITE)));
                 if let Some(creator) = &d.creator {
-                    ui.add(line(RichText::new(creator).size(20.0).color(Color32::from_gray(190))));
+                    ui.add(line(RichText::new(creator).size(m.creator).color(Color32::from_gray(190))));
                 }
                 let mut meta: Vec<String> = Vec::new();
                 if let Some(y) = d.year {
@@ -1051,26 +1315,30 @@ fn row_ui(ui: &mut egui::Ui, row: &Row, cover: Vec2) -> bool {
                     meta.push(l.clone());
                 }
                 meta.push(d.format.as_str().to_string());
-                ui.add(line(RichText::new(meta.join("  \u{B7}  ")).size(16.0).color(TEXT_DIM)));
+                ui.add(line(RichText::new(meta.join("  \u{B7}  ")).size(m.meta).color(TEXT_DIM)));
             });
 
-            right_panel_ui(ui, d);
+            right_panel_ui(ui, d, m);
         });
     });
 
     let id = ui.id().with(("row", row.item.id));
-    let clicked = ui
+    let resp = ui
         .interact(out.response.rect, id, Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked();
-    ui.add_space(8.0);
-    clicked
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if resp.hovered() {
+        ui.painter().rect_stroke(out.response.rect, 10, outline(accent.gamma_multiply(0.7)), egui::StrokeKind::Inside);
+    }
+    ui.add_space(m.row_gap);
+    resp.clicked()
 }
 
 /// Draws one grid card. `cover` is the cover size, the card is that plus the padding.
 /// Returns true if the card was clicked.
-fn card_ui(ui: &mut egui::Ui, row: &Row, cover: Vec2) -> bool {
+fn card_ui(ui: &mut egui::Ui, row: &Row, cover: Vec2, compact: bool, accent: Color32) -> bool {
     let d = &row.item.data;
+    let (title_size, creator_size, pill_font, pill_pad, price_size) =
+        if compact { (14.0, 12.0, 11.0, Vec2::new(8.0, 2.0), 13.0) } else { (16.0, 14.0, 13.0, Vec2::new(10.0, 3.0), 15.0) };
     let frame = egui::Frame::new()
         .fill(ROW_FILL)
         .stroke(outline(ROW_STROKE))
@@ -1081,58 +1349,60 @@ fn card_ui(ui: &mut egui::Ui, row: &Row, cover: Vec2) -> bool {
         // The parent is a horizontal row; the card itself stacks its parts vertically.
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
-            cover_ui(ui, row, cover);
+            cover_ui(ui, row, cover, accent);
             ui.add_space(4.0);
             let line = |text: RichText| egui::Label::new(text).wrap_mode(egui::TextWrapMode::Truncate);
-            ui.add(line(RichText::new(&d.title).size(16.0).strong().color(Color32::WHITE)));
+            ui.add(line(RichText::new(&d.title).size(title_size).strong().color(Color32::WHITE)));
             // A non-breaking space keeps the height equal when there is no artist.
             let creator = d.creator.as_deref().unwrap_or("\u{A0}");
-            ui.add(line(RichText::new(creator).size(14.0).color(Color32::from_gray(170))));
+            ui.add(line(RichText::new(creator).size(creator_size).color(Color32::from_gray(170))));
             ui.add_space(4.0);
 
             // Status on the left, price on the right.
-            let pill = Pill::new(ui, d.status, 13.0, Vec2::new(10.0, 3.0));
+            let pill = Pill::new(ui, d.status, pill_font, pill_pad);
             let (rect, _) = ui.allocate_exact_size(Vec2::new(cover.x, pill.size.y), Sense::hover());
             pill.paint(ui, rect.left_top());
             if d.price_minor.is_some() {
-                let (price, color) = price_galley(ui, d, 15.0);
+                let (price, color) = price_galley(ui, d, price_size);
                 let pos = Pos2::new(rect.right() - price.size().x, rect.center().y - price.size().y / 2.0);
                 ui.painter().galley(pos, price, color);
             }
         });
     });
     let id = ui.id().with(("card", row.item.id));
-    ui.interact(out.response.rect, id, Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
+    let resp = ui.interact(out.response.rect, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    if resp.hovered() {
+        ui.painter().rect_stroke(out.response.rect, 10, outline(accent.gamma_multiply(0.7)), egui::StrokeKind::Inside);
+    }
+    resp.clicked()
 }
 
 /// Cover image, or a dark placeholder with the first letter of the title.
-fn cover_ui(ui: &mut egui::Ui, row: &Row, size: Vec2) {
+fn cover_ui(ui: &mut egui::Ui, row: &Row, size: Vec2, accent: Color32) {
     match &row.cover_uri {
         Some(uri) => {
             ui.allocate_ui(size, |ui| {
                 ui.set_min_size(size);
-                ui.add(egui::Image::new(uri.as_str()).fit_to_exact_size(size));
+                ui.add(egui::Image::new(uri.as_str()).fit_to_exact_size(size).corner_radius(6));
             });
         }
         None => {
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-            ui.painter().rect_filled(rect, 6, Color32::from_gray(18));
+            ui.painter().rect_filled(rect, 6, accent.gamma_multiply(0.12));
             let initial = row.item.data.title.chars().next().map(|c| c.to_uppercase().to_string());
             ui.painter().text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
                 initial.unwrap_or_default(),
-                FontId::proportional((size.min_elem() * 0.3).clamp(24.0, 64.0)),
-                Color32::from_gray(70),
+                FontId::proportional((size.min_elem() * 0.3).clamp(20.0, 64.0)),
+                accent.gamma_multiply(0.7),
             );
         }
     }
 }
 
 /// Form contents. Returns what the user asked for this frame.
-fn form_ui(ui: &mut egui::Ui, f: &mut Form, lookup: &mut Lookup, has_key: bool) -> FormAction {
+fn form_ui(ui: &mut egui::Ui, f: &mut Form, lookup: &mut Lookup, has_key: bool, accent: Color32) -> FormAction {
     ui.set_min_width(FORM_W);
     ui.set_max_width(FORM_W);
     let mut action = FormAction::None;
@@ -1149,7 +1419,7 @@ fn form_ui(ui: &mut egui::Ui, f: &mut Form, lookup: &mut Lookup, has_key: bool) 
     ui.add_space(6.0);
     egui::Grid::new("item_form").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
         ui.label("Title");
-        ui.add(egui::TextEdit::singleline(&mut f.title).desired_width(340.0));
+        ui.add(egui::TextEdit::singleline(&mut f.title).desired_width(410.0));
         ui.end_row();
 
         ui.label(match category {
@@ -1157,7 +1427,7 @@ fn form_ui(ui: &mut egui::Ui, f: &mut Form, lookup: &mut Lookup, has_key: bool) 
             Category::Movie => "Director",
             Category::Book => "Author",
         });
-        ui.add(egui::TextEdit::singleline(&mut f.creator).desired_width(340.0));
+        ui.add(egui::TextEdit::singleline(&mut f.creator).desired_width(410.0));
         ui.end_row();
 
         ui.label("Year");
@@ -1169,7 +1439,7 @@ fn form_ui(ui: &mut egui::Ui, f: &mut Form, lookup: &mut Lookup, has_key: bool) 
             Category::Movie => "Studio",
             Category::Book => "Publisher",
         });
-        ui.add(egui::TextEdit::singleline(&mut f.label_or_studio).desired_width(340.0));
+        ui.add(egui::TextEdit::singleline(&mut f.label_or_studio).desired_width(410.0));
         ui.end_row();
 
         ui.label("Format");
@@ -1182,8 +1452,12 @@ fn form_ui(ui: &mut egui::Ui, f: &mut Form, lookup: &mut Lookup, has_key: bool) 
 
         ui.label("Status");
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut f.status, Status::Owned, "Owned");
-            ui.selectable_value(&mut f.status, Status::Wishlist, "Wishlist");
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (status, label) in [(Status::Owned, "Owned"), (Status::Wishlist, "Wishlist")] {
+                if theme::seg(ui, f.status == status, label, accent).clicked() {
+                    f.status = status;
+                }
+            }
         });
         ui.end_row();
 
@@ -1195,7 +1469,7 @@ fn form_ui(ui: &mut egui::Ui, f: &mut Form, lookup: &mut Lookup, has_key: bool) 
         ui.end_row();
 
         ui.label("Store link");
-        ui.add(egui::TextEdit::singleline(&mut f.url).desired_width(340.0));
+        ui.add(egui::TextEdit::singleline(&mut f.url).desired_width(410.0));
         ui.end_row();
 
         ui.label("Cover");
@@ -1219,7 +1493,7 @@ fn form_ui(ui: &mut egui::Ui, f: &mut Form, lookup: &mut Lookup, has_key: bool) 
         ui.end_row();
 
         ui.label("Notes");
-        ui.add(egui::TextEdit::multiline(&mut f.notes).desired_rows(3).desired_width(340.0));
+        ui.add(egui::TextEdit::multiline(&mut f.notes).desired_rows(3).desired_width(410.0));
         ui.end_row();
     });
     });
@@ -1238,8 +1512,9 @@ fn form_ui(ui: &mut egui::Ui, f: &mut Form, lookup: &mut Lookup, has_key: bool) 
         return FormAction::None;
     }
 
+    ui.separator();
     ui.horizontal(|ui| {
-        if ui.button(RichText::new("Save").strong()).clicked() {
+        if theme::primary_button(ui, "Save", accent).clicked() {
             action = FormAction::Save;
         }
         if ui.button("Cancel").clicked() {

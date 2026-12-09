@@ -60,10 +60,26 @@ fn read_key(path: &Path) -> Option<String> {
 }
 
 fn write_key(path: &Path, key: &str) -> Result<(), String> {
+    write_values(path, &[(TMDB_KEY_FIELD, key.trim())])
+}
+
+/// Sets several string values in `settings.json`, keeping everything else in the file.
+fn write_values(path: &Path, values: &[(&str, &str)]) -> Result<(), String> {
     let mut settings = read_settings(path);
-    settings.insert(TMDB_KEY_FIELD.into(), serde_json::Value::String(key.trim().to_string()));
+    for (k, v) in values {
+        settings.insert((*k).into(), serde_json::Value::String((*v).to_string()));
+    }
     let text = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
     fs::write(path, text).map_err(|e| format!("Cannot save settings: {e}"))
+}
+
+/// A string setting from `settings.json` (view options and the like).
+pub fn setting(name: &str) -> Option<String> {
+    read_settings(&data_dir().join(SETTINGS_FILE)).get(name)?.as_str().map(str::to_string)
+}
+
+pub fn save_settings(values: &[(&str, &str)]) -> Result<(), String> {
+    write_values(&data_dir().join(SETTINGS_FILE), values)
 }
 
 #[cfg(test)]
@@ -81,6 +97,22 @@ mod tests {
         write_key(&path, "  abc123 ").unwrap();
         assert_eq!(read_key(&path).as_deref(), Some("abc123"));
         assert!(fs::read_to_string(&path).unwrap().contains("\"other\""));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn values_are_written_without_touching_the_key() {
+        let dir = std::env::temp_dir().join("disc-library-test-settings-values");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        write_key(&path, "abc123").unwrap();
+        write_values(&path, &[("ui_tab", "book"), ("ui_view", "grid")]).unwrap();
+        write_values(&path, &[("ui_tab", "music")]).unwrap();
+        let map = read_settings(&path);
+        assert_eq!(map.get("ui_tab").and_then(|v| v.as_str()), Some("music"));
+        assert_eq!(map.get("ui_view").and_then(|v| v.as_str()), Some("grid"));
+        assert_eq!(read_key(&path).as_deref(), Some("abc123"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

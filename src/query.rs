@@ -27,6 +27,21 @@ impl SortKey {
             SortKey::YearNewest => "Year: newest first",
         }
     }
+
+    /// Stable name used in the settings file.
+    pub fn id(self) -> &'static str {
+        match self {
+            SortKey::Newest => "newest",
+            SortKey::Title => "title",
+            SortKey::PriceLow => "price_low",
+            SortKey::PriceHigh => "price_high",
+            SortKey::YearNewest => "year",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        SortKey::ALL.into_iter().find(|k| k.id() == id)
+    }
 }
 
 /// True if every word of the query occurs, ignoring case, in the title, creator, label or studio,
@@ -179,5 +194,13 @@ mod tests {
         b.data.year = Some(2005);
         let c = item(3, "c");
         assert_eq!(order(SortKey::YearNewest, vec![a, c, b]), vec![2, 1, 3]);
+    }
+
+    #[test]
+    fn sort_ids_round_trip() {
+        for key in SortKey::ALL {
+            assert_eq!(SortKey::from_id(key.id()), Some(key));
+        }
+        assert_eq!(SortKey::from_id("nonsense"), None);
     }
 }

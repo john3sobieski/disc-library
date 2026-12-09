@@ -4,6 +4,7 @@
 mod api;
 mod app;
 mod backup;
+mod chrome;
 mod config;
 mod covers;
 mod db;
@@ -11,10 +12,12 @@ mod form;
 mod models;
 mod query;
 mod stats;
+mod theme;
 
 fn main() -> Result<(), eframe::Error> {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
+            .with_decorations(false)
             .with_inner_size([1280.0, 840.0])
             .with_min_inner_size([900.0, 520.0]),
         ..Default::default()
