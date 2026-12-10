@@ -1,11 +1,15 @@
 ﻿; Inno Setup 6 script for the Disc Library Windows installer (per-user, no admin rights).
-; Build: iscc installer\disc-library.iss /DAppVersion=x.y.z  (expects target\release\disc-library.exe)
+; Build: iscc /DAppVersion=x.y.z /DAppNumVersion=x.y.z installer\disc-library.iss  (needs target\release\disc-library.exe)
 
 #ifndef AppVersion
   #define AppVersion "0.0.0-dev"
 #endif
 #ifndef ExePath
   #define ExePath "..\target\release\disc-library.exe"
+#endif
+
+#ifndef AppNumVersion
+  #define AppNumVersion "0.0.0"
 #endif
 
 #define AppName "Disc Library"
@@ -16,6 +20,7 @@ AppId={{F6962C59-4FAA-48AE-A379-64F10ACFC1D5}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
+VersionInfoVersion={#AppNumVersion}
 AppPublisher=john3sobieski
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
