@@ -254,6 +254,7 @@ src/
 - 2026-12-09: этап 6, поиск, сортировка и окно «Money spent» (`src/query.rs`, `src/stats.rs`, `src/app.rs`, `src/main.rs`, `PROGRESS.md`, `README.md`). Коммит: `Add search, sorting and money spent window`
 - 2026-12-10: этап 6 принят пользователем; этап 7, резервная копия в ZIP (`src/backup.rs`, `src/db.rs`, `src/covers.rs`, `src/app.rs`, `src/main.rs`, `Cargo.toml`, `Cargo.lock`, `PROGRESS.md`, `README.md`). Коммит: `Add ZIP backup export and import`
 - 2026-12-10: этап 7 принят; этап 8, дизайн (`src/theme.rs`, `src/chrome.rs`, `src/app.rs`, `src/config.rs`, `src/query.rs`, `src/main.rs`, `README.md`, `PROGRESS.md`). Коммит: `Polish UI: custom title bar, accents, density switch, saved view options`
+- 2026-12-10: этап 8 принят; в форме валюта выбирается из выпадающего списка (`src/form.rs`, `src/app.rs`, `PROGRESS.md`). Коммит: `Pick currency from a drop-down list`
 
 ---
 
@@ -340,3 +341,4 @@ src/
   - **Горячие клавиши.** Ctrl+N открыть форму добавления, Ctrl+F фокус в поле поиска, Esc закрыть форму (если не идёт загрузка обложки) или окно Spent. Если открыт выпадающий список, Esc сначала закрывает его. Esc закрывает форму без сохранения и без вопроса.
   - **Пустые состояния.** Круг с названием категории, заголовок и подсказка: «No CDs yet» с кнопкой `+ Add item`, «Nothing marked Owned here» при пустом фильтре, «No matches for ...» с кнопкой `Clear search`.
   - **Мелочи.** Поле поиска той же высоты, что кнопки; поля ввода чуть светлее фона; статус в форме тем же переключателем, что фильтры; в окне Spent исправлено «1 items».
+- **Выбор валюты в форме.** Поле валюты заменено выпадающим списком (`currency_picker` в `app.rs`). Список `CURRENCIES` в `form.rs` (EUR, USD, GBP, CHF, PLN, CZK, SEK, NOK, DKK, HUF, JPY, CAD, AUD, UAH, TRY, RUB), по умолчанию EUR. Чтобы добавить валюту, дописать код в массив и поправить его длину. Если у старой записи валюта не из списка, она остаётся в списке отдельной строкой и не теряется. Вписать свой код вручную теперь нельзя.

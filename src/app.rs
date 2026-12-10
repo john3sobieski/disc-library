@@ -12,7 +12,7 @@ use crate::backup::{self, ExportReport, ImportPlan};
 use crate::config;
 use crate::covers;
 use crate::db::Database;
-use crate::form::{format_price, formats_for, Form};
+use crate::form::{format_price, formats_for, Form, CURRENCIES};
 use crate::models::{Category, Item, ItemData, Status};
 use crate::query::{self, SortKey};
 use crate::stats::{self, CategoryStats, Stats};
@@ -1143,6 +1143,20 @@ enum Done {
     Import(ImportPlan),
 }
 
+/// Drop-down list of currencies. A code that is not in the list (old data) stays selectable.
+fn currency_picker(ui: &mut egui::Ui, currency: &mut String) {
+    let text = if currency.is_empty() { "Currency" } else { currency.as_str() };
+    egui::ComboBox::from_id_salt("currency").width(70.0).height(360.0).selected_text(text).show_ui(ui, |ui| {
+        let current = currency.clone();
+        if !current.is_empty() && !CURRENCIES.contains(&current.as_str()) {
+            ui.selectable_value(currency, current.clone(), current);
+        }
+        for code in CURRENCIES {
+            ui.selectable_value(currency, code.to_string(), code);
+        }
+    });
+}
+
 fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
@@ -1464,7 +1478,7 @@ fn form_ui(ui: &mut egui::Ui, f: &mut Form, lookup: &mut Lookup, has_key: bool, 
         ui.label("Price");
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut f.price).hint_text("12.99").desired_width(90.0));
-            ui.add(egui::TextEdit::singleline(&mut f.currency).hint_text("EUR").desired_width(50.0));
+            currency_picker(ui, &mut f.currency);
         });
         ui.end_row();
 

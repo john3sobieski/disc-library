@@ -7,6 +7,11 @@ use crate::models::{Category, Format, Item, ItemData, Status};
 /// Currency pre-filled in new items. Change here if another default is needed.
 pub const DEFAULT_CURRENCY: &str = "EUR";
 
+/// Currencies offered in the form's drop-down list. Add more codes here if needed.
+pub const CURRENCIES: [&str; 16] = [
+    "EUR", "USD", "GBP", "CHF", "PLN", "CZK", "SEK", "NOK", "DKK", "HUF", "JPY", "CAD", "AUD", "UAH", "TRY", "RUB",
+];
+
 /// Formats offered in the form for a category.
 pub fn formats_for(category: Category) -> Vec<Format> {
     match category {
@@ -348,5 +353,11 @@ mod tests {
         f.price = "9.99".into();
         f.currency.clear();
         assert!(f.to_data().is_err()); // price without currency
+    }
+
+    #[test]
+    fn currency_list_has_default_and_valid_codes() {
+        assert!(CURRENCIES.contains(&DEFAULT_CURRENCY));
+        assert!(CURRENCIES.iter().all(|c| c.len() == 3 && c.chars().all(|ch| ch.is_ascii_uppercase())));
     }
 }
