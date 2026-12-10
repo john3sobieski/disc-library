@@ -28,3 +28,43 @@ jobs:
           name: Cargo.lock
           path: Cargo.lock
           if-no-files-found: warn
+
+  # Publishes the exe as a GitHub Release named "Disc Library v<version from Cargo.toml>".
+  release:
+    needs: build-windows
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: disc-library
+          path: dist
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION=$(grep -m1 '^version' Cargo.toml | sed -E 's/^version *= *"([^"]+)".*/\1/')
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Cannot read a x.y.z version from Cargo.toml (got '$VERSION')" >&2
+            exit 1
+          fi
+          TAG="v${VERSION}"
+          TITLE="Disc Library ${TAG}"
+          ASSET="dist/disc-library-${TAG}-windows-x64.exe"
+          mv dist/disc-library.exe "$ASSET"
+          NOTES="Windows build of commit ${GITHUB_SHA}."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # Same version pushed again: move the tag to this commit and replace the exe.
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" -f sha="${GITHUB_SHA}" -F force=true
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"
+            gh release upload "$TAG" "$ASSET" --clobber
+          else
+            gh release create "$TAG" "$ASSET" --target "${GITHUB_SHA}" --title "$TITLE" --notes "$NOTES" --latest
+          fi

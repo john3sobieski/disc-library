@@ -19,7 +19,7 @@ Built with Rust and egui. Data is stored locally in SQLite.
 
     cargo run --release
 
-Windows `.exe` builds are produced by GitHub Actions (Actions tab, build artifacts).
+Windows `.exe` builds are produced by GitHub Actions. Every successful build of `main` is published on the Releases page as "Disc Library v<version>", where the version is taken from `Cargo.toml`. Bump `version` there to get a new release; pushing the same version again replaces the exe in that release.
 
 ## Credits
 
