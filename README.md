@@ -21,6 +21,15 @@ Built with Rust and egui. Data is stored locally in SQLite, by default next to t
 
 Windows `.exe` builds are produced by GitHub Actions. Every successful build of `main` is published on the Releases page as "Disc Library v<version>", where the version is taken from `Cargo.toml`. Bump `version` there to get a new release; pushing the same version again replaces the exe in that release.
 
+## Installer
+
+`installer/disc-library.iss` is an Inno Setup 6 script. It installs for the current user only (no admin rights) and asks for the data folder, the language and the default currency, which it writes to `install.ini`. Uninstalling never deletes the data folder.
+
+    cargo build --release
+    iscc installer\disc-library.iss /DAppVersion=0.1.9
+
+The setup file is written to `dist\`.
+
 ## Credits
 
 This product uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.
