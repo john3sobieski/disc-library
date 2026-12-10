@@ -4,13 +4,20 @@ use crate::api::musicbrainz::Candidate;
 use crate::api::{openlibrary, tmdb};
 use crate::models::{Category, Format, Item, ItemData, Status};
 
-/// Currency pre-filled in new items. Change here if another default is needed.
+/// Fallback currency for new items when the installer did not set one.
 pub const DEFAULT_CURRENCY: &str = "EUR";
 
 /// Currencies offered in the form's drop-down list. Add more codes here if needed.
 pub const CURRENCIES: [&str; 16] = [
     "EUR", "USD", "GBP", "CHF", "PLN", "CZK", "SEK", "NOK", "DKK", "HUF", "JPY", "CAD", "AUD", "UAH", "TRY", "RUB",
 ];
+
+/// Currency pre-filled in new items: the installer's choice if it is in `CURRENCIES`, else the fallback.
+pub fn default_currency() -> String {
+    crate::config::installer_currency()
+        .filter(|c| CURRENCIES.contains(&c.as_str()))
+        .unwrap_or_else(|| DEFAULT_CURRENCY.to_string())
+}
 
 /// Formats offered in the form for a category.
 pub fn formats_for(category: Category) -> Vec<Format> {
@@ -104,7 +111,7 @@ impl Form {
             label_or_studio: String::new(),
             barcode: String::new(),
             price: String::new(),
-            currency: DEFAULT_CURRENCY.to_string(),
+            currency: default_currency(),
             url: String::new(),
             cover_path: String::new(),
             notes: String::new(),

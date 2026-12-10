@@ -6,16 +6,65 @@ const DB_FILE: &str = "disc-library.db";
 const COVERS_DIR: &str = "covers";
 const SETTINGS_FILE: &str = "settings.json";
 const TMDB_KEY_FIELD: &str = "tmdb_api_key";
+const INSTALL_FILE: &str = "install.ini";
 
-/// Portable storage: all app data lives next to the executable.
-/// Falls back to the working directory if the exe path is unknown.
+/// Folder of the running executable. Falls back to the working directory if unknown.
+fn exe_dir() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Values the Windows installer writes to `install.ini` next to the exe.
+#[derive(Debug, Default, PartialEq)]
+struct InstallConfig {
+    data_dir: Option<PathBuf>,
+    currency: Option<String>,
+}
+
+/// Parses `key=value` lines (`#` and `;` start comments). Unknown keys are ignored, a BOM is skipped.
+fn parse_install(text: &str) -> InstallConfig {
+    let mut cfg = InstallConfig::default();
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else { continue };
+        let value = value.trim();
+        match key.trim().to_ascii_lowercase().as_str() {
+            // A relative path would depend on the working directory, so only absolute ones count.
+            "data_dir" if Path::new(value).is_absolute() => cfg.data_dir = Some(PathBuf::from(value)),
+            "currency" if !value.is_empty() => cfg.currency = Some(value.to_ascii_uppercase()),
+            _ => {}
+        }
+    }
+    cfg
+}
+
+fn install_config() -> &'static InstallConfig {
+    static CFG: OnceLock<InstallConfig> = OnceLock::new();
+    CFG.get_or_init(|| {
+        fs::read_to_string(exe_dir().join(INSTALL_FILE)).map(|t| parse_install(&t)).unwrap_or_default()
+    })
+}
+
+/// Currency chosen in the installer (uppercase), if any. The caller checks it against its own list.
+pub fn installer_currency() -> Option<String> {
+    install_config().currency.clone()
+}
+
+/// Where the library, covers and settings live: the folder chosen in the installer,
+/// or next to the exe (portable) when there is no `install.ini`.
 pub fn data_dir() -> &'static Path {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
-    DIR.get_or_init(|| {
-        std::env::current_exe()
-            .ok()
-            .and_then(|exe| exe.parent().map(Path::to_path_buf))
-            .unwrap_or_else(|| PathBuf::from("."))
+    DIR.get_or_init(|| match install_config().data_dir.clone() {
+        Some(dir) => {
+            let _ = fs::create_dir_all(&dir);
+            dir
+        }
+        None => exe_dir(),
     })
 }
 
@@ -37,7 +86,7 @@ pub fn resolve_cover(stored: &str) -> PathBuf {
     }
 }
 
-/// The user's own TMDB key, stored in `settings.json` next to the exe. Never commit that file.
+/// The user's own TMDB key, stored in `settings.json` in the data folder. Never commit that file.
 pub fn tmdb_key() -> Option<String> {
     read_key(&data_dir().join(SETTINGS_FILE))
 }
@@ -114,5 +163,20 @@ mod tests {
         assert_eq!(map.get("ui_view").and_then(|v| v.as_str()), Some("grid"));
         assert_eq!(read_key(&path).as_deref(), Some("abc123"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn install_file_is_parsed() {
+        let dir = std::env::temp_dir().join("Мои данные");
+        let text = format!("\u{feff}# comment\r\nData_Dir = {}\r\ncurrency=usd\r\nlanguage=ru\r\n", dir.display());
+        let cfg = parse_install(&text);
+        assert_eq!(cfg.data_dir, Some(dir));
+        assert_eq!(cfg.currency.as_deref(), Some("USD"));
+    }
+
+    #[test]
+    fn install_file_ignores_relative_paths_and_junk() {
+        assert_eq!(parse_install("data_dir=relative\\folder\ncurrency=\nno equals sign\n"), InstallConfig::default());
+        assert_eq!(parse_install(""), InstallConfig::default());
     }
 }

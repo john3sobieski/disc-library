@@ -13,7 +13,7 @@ Shortcuts: Ctrl+N adds an item, Ctrl+F jumps to search, Esc closes a window. The
 
 The Backup menu exports the whole library (with covers) to one ZIP file and imports it back. Import only adds items and skips ones that are already in the library.
 
-Built with Rust and egui. Data is stored locally in SQLite.
+Built with Rust and egui. Data is stored locally in SQLite, by default next to the executable (portable). An installer can point the app to another data folder and set the default currency through an `install.ini` file placed next to the executable.
 
 ## Build
 
