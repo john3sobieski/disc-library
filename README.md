@@ -1,5 +1,7 @@
 # Disc Library
 
+English | [Русский](README.ru.md) | [Español](README.es.md) | [Deutsch](README.de.md) | [Français](README.fr.md)
+
 Desktop catalog of a personal collection of physical media: CDs (music), DVD/Blu-ray (movies) and books.
 Tracks owned items and a wishlist, with prices, store links and cover art.
 
@@ -13,7 +15,9 @@ Shortcuts: Ctrl+N adds an item, Ctrl+F jumps to search, Esc closes a window. The
 
 The Backup menu exports the whole library (with covers) to one ZIP file and imports it back. Import only adds items and skips ones that are already in the library.
 
-Built with Rust and egui. Data is stored locally in SQLite, by default next to the executable (portable). An installer can point the app to another data folder and set the default currency through an `install.ini` file placed next to the executable.
+The interface comes in English, Russian, Spanish, German and French. Pick the language in the drop-down at the top right; the choice is remembered. On the first start the app uses the language chosen in the installer, or English if there is none (for example, the portable exe). The texts are in `src/i18n.rs`. The TMDB credit below stays in English on purpose.
+
+Built with Rust and egui. Data is stored locally in SQLite, by default next to the executable (portable). An installer can point the app to another data folder and set the default currency and the language through an `install.ini` file placed next to the executable.
 
 ## Build
 
@@ -23,7 +27,7 @@ Windows `.exe` builds are produced by GitHub Actions. Every successful build of 
 
 ## Installer
 
-`installer/disc-library.iss` is an Inno Setup 6 script. It installs for the current user only (no admin rights) and asks for the data folder, the language and the default currency, which it writes to `install.ini`. Uninstalling never deletes the data folder.
+`installer/disc-library.iss` is an Inno Setup 6 script. It installs for the current user only (no admin rights) and asks for the language (English, Russian, Spanish, German or French), the data folder and the default currency, which it writes to `install.ini`. Uninstalling never deletes the data folder.
 
     cargo build --release
     iscc /DAppVersion=0.1.9 /DAppNumVersion=0.1.9 installer\disc-library.iss

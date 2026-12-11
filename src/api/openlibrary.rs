@@ -8,8 +8,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::i18n::{tf, tr, Msg};
+
 /// Credit line shown next to the search and in the README (a courtesy link is requested).
-pub const CREDIT: &str = "Book data and covers from Open Library";
 pub const SITE: &str = "https://openlibrary.org";
 /// Cover URLs on this host get extra handling when the download fails (see `app.rs`).
 pub const COVERS_HOST: &str = "https://covers.openlibrary.org/";
@@ -100,13 +101,13 @@ pub fn build_query(isbn: &str, title: &str, author: &str) -> Result<Query, Strin
     let isbn = normalize_isbn(isbn);
     if !isbn.is_empty() {
         if !is_valid_isbn(&isbn) {
-            return Err("Invalid ISBN: expected 10 or 13 digits with a correct check digit".into());
+            return Err(tr(Msg::InvalidIsbn).into());
         }
         return Ok(Query { params: vec![("q", format!("isbn:{isbn}"))], isbn: Some(isbn) });
     }
     let title = title.trim();
     if title.is_empty() {
-        return Err("Fill in the ISBN or the Title first".into());
+        return Err(tr(Msg::FillIsbnOrTitle).into());
     }
     let mut params = vec![("title", title.to_string())];
     if !author.trim().is_empty() {
@@ -145,16 +146,16 @@ pub fn search(query: &Query) -> Result<Vec<Candidate>, String> {
     }
     let resp = req.call().map_err(|e| match e {
         ureq::Error::Status(429, _) | ureq::Error::Status(503, _) => {
-            "Open Library is busy or rate-limited. Wait a few seconds and try again".to_string()
+            tf(Msg::ApiBusy, &[&"Open Library"])
         }
-        ureq::Error::Status(code, _) => format!("Open Library answered with HTTP {code}"),
-        other => format!("Cannot reach Open Library: {other}"),
+        ureq::Error::Status(code, _) => tf(Msg::ApiHttp, &[&"Open Library", &code]),
+        other => tf(Msg::ApiCannotReach, &[&"Open Library", &other]),
     })?;
     let mut body = String::new();
     resp.into_reader()
         .take(MAX_RESPONSE)
         .read_to_string(&mut body)
-        .map_err(|e| format!("Cannot read the Open Library response: {e}"))?;
+        .map_err(|e| tf(Msg::ApiCannotRead, &[&"Open Library", &e]))?;
     parse_search(&body, query.isbn.as_deref())
 }
 
@@ -172,11 +173,11 @@ fn work_id_of(key: &str) -> Option<String> {
 
 /// Parses the JSON of a search. Works without a title are skipped.
 pub fn parse_search(json: &str, isbn: Option<&str>) -> Result<Vec<Candidate>, String> {
-    let v: Value = serde_json::from_str(json).map_err(|e| format!("Unexpected Open Library response: {e}"))?;
+    let v: Value = serde_json::from_str(json).map_err(|e| tf(Msg::ApiUnexpected, &[&"Open Library", &e]))?;
     let docs = v
         .get("docs")
         .and_then(Value::as_array)
-        .ok_or("Unexpected Open Library response: no result list")?;
+        .ok_or_else(|| tf(Msg::ApiNoResultList, &[&"Open Library"]))?;
     let mut out = Vec::new();
     for d in docs {
         let Some(title) = str_of(d, "title") else { continue };

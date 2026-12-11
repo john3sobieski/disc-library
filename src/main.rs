@@ -9,6 +9,7 @@ mod config;
 mod covers;
 mod db;
 mod form;
+mod i18n;
 mod models;
 mod query;
 mod stats;

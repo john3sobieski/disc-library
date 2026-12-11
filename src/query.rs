@@ -2,6 +2,7 @@
 
 use std::cmp::Ordering;
 
+use crate::i18n::{tr, Msg};
 use crate::models::Item;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -20,11 +21,11 @@ impl SortKey {
 
     pub fn label(self) -> &'static str {
         match self {
-            SortKey::Newest => "Newest added",
-            SortKey::Title => "Title A-Z",
-            SortKey::PriceLow => "Price: low to high",
-            SortKey::PriceHigh => "Price: high to low",
-            SortKey::YearNewest => "Year: newest first",
+            SortKey::Newest => tr(Msg::SortNewest),
+            SortKey::Title => tr(Msg::SortTitle),
+            SortKey::PriceLow => tr(Msg::SortPriceLow),
+            SortKey::PriceHigh => tr(Msg::SortPriceHigh),
+            SortKey::YearNewest => tr(Msg::SortYear),
         }
     }
 

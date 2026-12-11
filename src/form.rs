@@ -1,6 +1,7 @@
 //! Add/edit form state and its text <-> data conversion. No UI code here.
 
 use crate::api::musicbrainz::Candidate;
+use crate::i18n::{tr, Msg};
 use crate::api::{openlibrary, tmdb};
 use crate::models::{Category, Format, Item, ItemData, Status};
 
@@ -34,7 +35,7 @@ pub fn parse_price(input: &str) -> Result<Option<i64>, String> {
     if s.is_empty() {
         return Ok(None);
     }
-    let bad = || "Invalid price, use a format like 12.99".to_string();
+    let bad = || tr(Msg::PriceInvalid).to_string();
     let (whole, frac) = s.split_once('.').unwrap_or((s.as_str(), ""));
     let digits = |p: &str| p.chars().all(|c| c.is_ascii_digit());
     if !digits(whole) || !digits(frac) || frac.len() > 2 || (whole.is_empty() && frac.is_empty()) {
@@ -200,16 +201,16 @@ impl Form {
     pub fn to_data(&self) -> Result<ItemData, String> {
         let title = self.title.trim();
         if title.is_empty() {
-            return Err("Title must not be empty".into());
+            return Err(tr(Msg::TitleEmpty).into());
         }
         let year = match self.year.trim() {
             "" => None,
-            y => Some(y.parse::<i32>().map_err(|_| "Invalid year".to_string())?),
+            y => Some(y.parse::<i32>().map_err(|_| tr(Msg::YearInvalid).to_string())?),
         };
         let price_minor = parse_price(&self.price)?;
         let currency = opt(&self.currency).map(|c| c.to_uppercase());
         if price_minor.is_some() && currency.is_none() {
-            return Err("Set a currency for the price".into());
+            return Err(tr(Msg::CurrencyRequired).into());
         }
         Ok(ItemData {
             category: self.category,

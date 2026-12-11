@@ -40,8 +40,12 @@ SolidCompression=yes
 
 [Languages]
 ; The language picked here is also written to install.ini as the app language.
+; Keep the codes in sync with `Lang::code` in src/i18n.rs.
 Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
+Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
+Name: "de"; MessagesFile: "compiler:Languages\German.isl"
+Name: "fr"; MessagesFile: "compiler:Languages\French.isl"
 
 [Files]
 Source: "{#ExePath}"; DestDir: "{app}"; DestName: "{#ExeName}"; Flags: ignoreversion
@@ -69,13 +73,40 @@ en.CurrencyText=New items will use this currency. You can still choose another o
 en.IniWriteFailed=Could not write the settings file:%n%1%n%nThe app will keep its data next to the program file.
 ru.DataDirTitle=Папка данных
 ru.DataDirDescription=Где Disc Library будет хранить вашу библиотеку?
-ru.DataDirSubCaption=В этой папке хранятся библиотека, обложки, настройки и API-ключ. При удалении программы она не удаляется. Если выбрать другую папку, чем раньше, старая библиотека останется на прежнем месте (перенести её можно через Backup).
+ru.DataDirSubCaption=В этой папке хранятся библиотека, обложки, настройки и API-ключ. При удалении программы она не удаляется. Если выбрать другую папку, чем раньше, старая библиотека останется на прежнем месте (перенести её можно через меню «Резервная копия»).
 ru.DataDirNotAbsolute=Укажите полный путь к папке, например C:\Users\Имя\Documents\Disc Library.
 ru.DataDirCreateFailed=Не удалось создать папку данных:%n%1%n%nDisc Library попробует ещё раз при запуске.
 ru.CurrencyTitle=Валюта
 ru.CurrencyDescription=Валюта цен по умолчанию
 ru.CurrencyText=Новые записи будут создаваться в этой валюте. Для каждой записи её всё равно можно сменить.
 ru.IniWriteFailed=Не удалось записать файл настроек:%n%1%n%nПриложение будет хранить данные рядом с программой.
+es.DataDirTitle=Carpeta de datos
+es.DataDirDescription=¿Dónde debe guardar Disc Library tu biblioteca?
+es.DataDirSubCaption=La biblioteca, las portadas, los ajustes y la clave API se guardan en esta carpeta. Al desinstalar la aplicación no se elimina. Si eliges una carpeta distinta a la anterior, la biblioteca antigua se queda donde estaba (usa «Copia de seguridad» para trasladarla).
+es.DataDirNotAbsolute=Introduce la ruta completa de una carpeta, por ejemplo C:\Users\Nombre\Documents\Disc Library.
+es.DataDirCreateFailed=No se pudo crear la carpeta de datos:%n%1%n%nDisc Library lo intentará de nuevo al iniciarse.
+es.CurrencyTitle=Moneda
+es.CurrencyDescription=Moneda predeterminada para los precios
+es.CurrencyText=Los elementos nuevos usarán esta moneda. Aun así, puedes elegir otra para cada elemento.
+es.IniWriteFailed=No se pudo escribir el archivo de ajustes:%n%1%n%nLa aplicación guardará sus datos junto al archivo del programa.
+de.DataDirTitle=Datenordner
+de.DataDirDescription=Wo soll Disc Library deine Bibliothek speichern?
+de.DataDirSubCaption=Bibliothek, Cover, Einstellungen und API-Schlüssel werden in diesem Ordner gespeichert. Beim Deinstallieren der App wird er nicht gelöscht. Wenn du einen anderen Ordner als zuvor wählst, bleibt die alte Bibliothek, wo sie war (zum Umziehen nutze „Sicherung“).
+de.DataDirNotAbsolute=Bitte gib einen vollständigen Ordnerpfad ein, zum Beispiel C:\Users\Name\Documents\Disc Library.
+de.DataDirCreateFailed=Der Datenordner konnte nicht erstellt werden:%n%1%n%nDisc Library versucht es beim Start erneut.
+de.CurrencyTitle=Währung
+de.CurrencyDescription=Standardwährung für Preise
+de.CurrencyText=Neue Einträge verwenden diese Währung. Für jeden Eintrag kannst du trotzdem eine andere wählen.
+de.IniWriteFailed=Die Einstellungsdatei konnte nicht geschrieben werden:%n%1%n%nDie App speichert ihre Daten neben der Programmdatei.
+fr.DataDirTitle=Dossier de données
+fr.DataDirDescription=Où Disc Library doit-il conserver votre bibliothèque ?
+fr.DataDirSubCaption=La bibliothèque, les jaquettes, les réglages et la clé API sont enregistrés dans ce dossier. La désinstallation de l'application ne le supprime pas. Si vous choisissez un autre dossier que précédemment, l'ancienne bibliothèque reste où elle était (utilisez « Sauvegarde » pour la déplacer).
+fr.DataDirNotAbsolute=Saisissez le chemin complet d'un dossier, par exemple C:\Users\Nom\Documents\Disc Library.
+fr.DataDirCreateFailed=Impossible de créer le dossier de données :%n%1%n%nDisc Library réessaiera au démarrage.
+fr.CurrencyTitle=Devise
+fr.CurrencyDescription=Devise par défaut pour les prix
+fr.CurrencyText=Les nouveaux éléments utiliseront cette devise. Vous pouvez quand même en choisir une autre pour chaque élément.
+fr.IniWriteFailed=Impossible d'écrire le fichier de réglages :%n%1%n%nL'application conservera ses données à côté du fichier du programme.
 
 [Code]
 // Keep in sync with CURRENCIES in src/form.rs (first entry is the default).

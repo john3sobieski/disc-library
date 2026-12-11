@@ -11,6 +11,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::covers;
+use crate::i18n::{tf, tr, Msg};
 use crate::models::{Category, Format, Item, ItemData, Status};
 
 const APP_ID: &str = "disc-library";
@@ -62,7 +63,7 @@ pub fn export_to(
     tmp.push(".part");
     let tmp = PathBuf::from(tmp);
     let result = write_zip(&tmp, items, exported_at, resolve).and_then(|report| {
-        fs::rename(&tmp, path).map_err(|e| format!("Cannot save backup: {e}"))?;
+        fs::rename(&tmp, path).map_err(|e| tf(Msg::BkCannotSave, &[&e]))?;
         Ok(report)
     });
     if result.is_err() {
@@ -77,7 +78,7 @@ fn write_zip(
     exported_at: &str,
     resolve: &dyn Fn(&str) -> PathBuf,
 ) -> Result<ExportReport, String> {
-    let fail = |e: &dyn std::fmt::Display| format!("Cannot write backup: {e}");
+    let fail = |e: &dyn std::fmt::Display| tf(Msg::BkCannotWrite, &[e]);
     let file = File::create(path).map_err(|e| fail(&e))?;
     let mut zip = ZipWriter::new(BufWriter::new(file));
     // Covers are JPEG/PNG already, so compressing them again only costs time.
@@ -149,35 +150,35 @@ fn read_limited(path: &Path) -> Result<Vec<u8>, String> {
 /// Reads a backup and prepares what to add. Items already in the library (`existing`) are skipped.
 /// Cover images of the new items are copied into `covers_dir`; nothing else is written.
 pub fn plan_import(path: &Path, existing: &[Item], covers_dir: &Path) -> Result<ImportPlan, String> {
-    let file = File::open(path).map_err(|e| format!("Cannot open the file: {e}"))?;
+    let file = File::open(path).map_err(|e| tf(Msg::BkCannotOpenFile, &[&e]))?;
     let mut archive = ZipArchive::new(BufReader::new(file))
-        .map_err(|_| "This is not a Disc Library backup (not a ZIP archive)".to_string())?;
+        .map_err(|_| tr(Msg::BkNotZip).to_string())?;
 
     let mut json_bytes = Vec::new();
     archive
         .by_name(JSON_NAME)
-        .map_err(|_| format!("This is not a Disc Library backup ({JSON_NAME} is missing)"))?
+        .map_err(|_| tf(Msg::BkJsonMissing, &[&JSON_NAME]))?
         .take(MAX_JSON_BYTES + 1)
         .read_to_end(&mut json_bytes)
-        .map_err(|e| format!("Cannot read {JSON_NAME}: {e}"))?;
+        .map_err(|e| tf(Msg::BkCannotReadJson, &[&JSON_NAME, &e]))?;
     if json_bytes.len() as u64 > MAX_JSON_BYTES {
-        return Err(format!("{JSON_NAME} is too large"));
+        return Err(tf(Msg::BkJsonTooLarge, &[&JSON_NAME]));
     }
-    let doc: Value = serde_json::from_slice(&json_bytes).map_err(|e| format!("{JSON_NAME} is damaged: {e}"))?;
+    let doc: Value = serde_json::from_slice(&json_bytes).map_err(|e| tf(Msg::BkJsonDamaged, &[&JSON_NAME, &e]))?;
     if doc.get("app").and_then(Value::as_str) != Some(APP_ID) {
-        return Err("This is not a Disc Library backup".into());
+        return Err(tr(Msg::BkNotBackup).into());
     }
     match doc.get("format_version").and_then(Value::as_i64) {
         Some(v) if v > FORMAT_VERSION => {
-            return Err("This backup was made by a newer version of the app. Update the app first".into())
+            return Err(tr(Msg::BkNewer).into())
         }
         Some(v) if v >= 1 => {}
-        _ => return Err(format!("{JSON_NAME} has no valid format version")),
+        _ => return Err(tf(Msg::BkNoVersion, &[&JSON_NAME])),
     }
     let entries = doc
         .get("items")
         .and_then(Value::as_array)
-        .ok_or_else(|| format!("{JSON_NAME} has no item list"))?;
+        .ok_or_else(|| tf(Msg::BkNoItemList, &[&JSON_NAME]))?;
 
     let known: HashSet<String> = existing.iter().map(|i| dedupe_key(&i.data, Some(&i.added_at))).collect();
     let mut plan = ImportPlan { new_items: Vec::new(), duplicates: 0, invalid: 0, covers_missing: 0 };

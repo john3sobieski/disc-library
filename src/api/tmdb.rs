@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::i18n::{tf, tr, Msg};
+
 /// Text required by the TMDB API terms. Shown next to the search and in the README.
 pub const ATTRIBUTION: &str =
     "This product uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.";
@@ -35,8 +37,8 @@ pub struct Candidate {
 impl Candidate {
     pub fn kind_label(&self) -> &'static str {
         match self.kind {
-            Kind::Movie => "Movie",
-            Kind::Tv => "TV series",
+            Kind::Movie => tr(Msg::KindMovie),
+            Kind::Tv => tr(Msg::KindTv),
         }
     }
 
@@ -73,10 +75,10 @@ fn is_token(key: &str) -> bool {
 pub fn search(key: &str, title: &str) -> Result<Vec<Candidate>, String> {
     let title = title.trim();
     if title.is_empty() {
-        return Err("Fill in the Title first".into());
+        return Err(tr(Msg::FillTitleFirst).into());
     }
     if !is_valid_key(key) {
-        return Err("The TMDB API key looks invalid".into());
+        return Err(tr(Msg::TmdbKeyInvalid).into());
     }
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).user_agent("disc-library").build();
     let mut req = agent.get(SEARCH_URL).query("query", title).query("include_adult", "false");
@@ -86,17 +88,17 @@ pub fn search(key: &str, title: &str) -> Result<Vec<Candidate>, String> {
         req.query("api_key", key)
     };
     let resp = req.call().map_err(|e| match e {
-        ureq::Error::Status(401, _) => "TMDB rejected the API key. Check it with the API key button".to_string(),
-        ureq::Error::Status(429, _) => "TMDB rate limit reached. Try again in a moment".to_string(),
-        ureq::Error::Status(code, _) => format!("TMDB answered with HTTP {code}"),
+        ureq::Error::Status(401, _) => tr(Msg::TmdbRejected).to_string(),
+        ureq::Error::Status(429, _) => tr(Msg::TmdbRateLimit).to_string(),
+        ureq::Error::Status(code, _) => tf(Msg::ApiHttp, &[&"TMDB", &code]),
         // The error text may contain the request URL, which holds the key.
-        other => format!("Cannot reach TMDB: {}", other.to_string().replace(key, "***")),
+        other => tf(Msg::ApiCannotReach, &[&"TMDB", &other.to_string().replace(key, "***")]),
     })?;
     let mut body = String::new();
     resp.into_reader()
         .take(MAX_RESPONSE)
         .read_to_string(&mut body)
-        .map_err(|e| format!("Cannot read the TMDB response: {e}"))?;
+        .map_err(|e| tf(Msg::ApiCannotRead, &[&"TMDB", &e]))?;
     parse_search(&body)
 }
 
@@ -106,11 +108,11 @@ fn str_of(v: &Value, key: &str) -> Option<String> {
 
 /// Parses a multi-search answer. People and other types are skipped.
 pub fn parse_search(json: &str) -> Result<Vec<Candidate>, String> {
-    let v: Value = serde_json::from_str(json).map_err(|e| format!("Unexpected TMDB response: {e}"))?;
+    let v: Value = serde_json::from_str(json).map_err(|e| tf(Msg::ApiUnexpected, &[&"TMDB", &e]))?;
     let results = v
         .get("results")
         .and_then(Value::as_array)
-        .ok_or("Unexpected TMDB response: no result list")?;
+        .ok_or_else(|| tf(Msg::ApiNoResultList, &[&"TMDB"]))?;
     let mut out = Vec::new();
     for r in results {
         let (kind, title_key, orig_key, date_key) = match r.get("media_type").and_then(Value::as_str) {

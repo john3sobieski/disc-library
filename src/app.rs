@@ -13,6 +13,7 @@ use crate::config;
 use crate::covers;
 use crate::db::Database;
 use crate::form::{format_price, formats_for, Form, CURRENCIES};
+use crate::i18n::{self, format_label, tf, tp, tr, Lang, Msg};
 use crate::models::{Category, Item, ItemData, Status};
 use crate::query::{self, SortKey};
 use crate::stats::{self, CategoryStats, Stats};
@@ -262,8 +263,8 @@ impl Lookup {
         for c in &self.books {
             let head = if c.authors.is_empty() { c.title.clone() } else { format!("{}  \u{2014}  {}", c.title, c.authors) };
             let mut parts: Vec<String> = Vec::new();
-            parts.extend(c.first_year.map(|y| format!("first published {y}")));
-            parts.extend(c.isbn.clone().map(|i| format!("ISBN {i}")));
+            parts.extend(c.first_year.map(|y| tf(Msg::FirstPublished, &[&y])));
+            parts.extend(c.isbn.clone().map(|i| tf(Msg::IsbnLine, &[&i])));
             out.push((head, join(parts)));
         }
         out
@@ -298,6 +299,8 @@ pub struct LibraryApp {
     /// The view options as last written to `settings.json`.
     saved_prefs: String,
     focus_search: bool,
+    /// Interface language (also stored in `i18n`, which the texts are read from).
+    lang: Lang,
 }
 
 impl LibraryApp {
@@ -305,9 +308,16 @@ impl LibraryApp {
         egui_extras::install_image_loaders(&cc.egui_ctx);
         theme::apply_style(&cc.egui_ctx);
 
+        // Language: the one picked in the app, else the installer's, else English.
+        let lang = config::setting("language")
+            .and_then(|c| Lang::from_code(&c))
+            .or_else(|| config::installer_language().and_then(|c| Lang::from_code(&c)))
+            .unwrap_or(Lang::En);
+        i18n::set(lang);
+
         let (db, error) = match Database::open(&config::db_path()) {
             Ok(db) => (Some(db), None),
-            Err(e) => (None, Some(format!("Cannot open database: {e}"))),
+            Err(e) => (None, Some(tf(Msg::CannotOpenDb, &[&e]))),
         };
         let saved = |key: &str| config::setting(key);
         let tab = saved("ui_tab").and_then(|s| Category::parse(&s)).unwrap_or(Category::Music);
@@ -334,6 +344,7 @@ impl LibraryApp {
             applied_accent: theme::accent(tab),
             saved_prefs: String::new(),
             focus_search: false,
+            lang,
         };
         app.saved_prefs = app.prefs().iter().map(|(k, v)| format!("{k}={v};")).collect();
         app.reload();
@@ -361,6 +372,17 @@ impl LibraryApp {
         self.saved_prefs = joined;
         let pairs: Vec<(&str, &str)> = prefs.iter().map(|(k, v)| (*k, v.as_str())).collect();
         let _ = config::save_settings(&pairs);
+    }
+
+    /// Switches the interface language and remembers it. Texts already on screen (messages)
+    /// keep the old language until they are replaced.
+    fn set_language(&mut self, lang: Lang) {
+        if lang == self.lang {
+            return;
+        }
+        self.lang = lang;
+        i18n::set(lang);
+        let _ = config::save_settings(&[("language", lang.code())]);
     }
 
     /// Ctrl+F (search), Ctrl+N (add), Esc (close the open window).
@@ -408,12 +430,12 @@ impl LibraryApp {
                     })
                     .collect();
             }
-            Err(e) => self.error = Some(format!("Cannot load items: {e}")),
+            Err(e) => self.error = Some(tf(Msg::CannotLoadItems, &[&e])),
         }
         // Totals cover the whole collection, whatever tab, filter or search is active.
         match db.list(None, None) {
             Ok(items) => self.stats = stats::compute(&items),
-            Err(e) => self.error = Some(format!("Cannot load totals: {e}")),
+            Err(e) => self.error = Some(tf(Msg::CannotLoadTotals, &[&e])),
         }
         self.apply_view();
     }
@@ -429,9 +451,9 @@ impl LibraryApp {
 
     fn count_text(&self) -> String {
         if self.rows.len() == self.all.len() {
-            format!("{} items", self.rows.len())
+            tp(Msg::ItemsCount, self.rows.len(), &[&self.rows.len()])
         } else {
-            format!("{} of {} items", self.rows.len(), self.all.len())
+            tp(Msg::ItemsCountOf, self.all.len(), &[&self.rows.len(), &self.all.len()])
         }
     }
 
@@ -441,13 +463,13 @@ impl LibraryApp {
         let (items, now) = match (db.list(None, None), db.now_utc()) {
             (Ok(items), Ok(now)) => (items, now),
             (Err(e), _) | (_, Err(e)) => {
-                self.notice = Some((format!("Cannot read the library: {e}"), true));
+                self.notice = Some((tf(Msg::CannotReadLibrary, &[&e]), true));
                 return;
             }
         };
         let name = format!("disc-library-backup-{}.zip", &now[..10]);
         let Some(mut path) =
-            rfd::FileDialog::new().set_file_name(name).add_filter("Backup (ZIP)", &["zip"]).save_file()
+            rfd::FileDialog::new().set_file_name(name).add_filter(tr(Msg::FilterBackupZip), &["zip"]).save_file()
         else {
             return;
         };
@@ -459,7 +481,7 @@ impl LibraryApp {
         thread::spawn(move || {
             let _ = tx.send(backup::export_to(&target, &items, &now, &config::resolve_cover));
         });
-        self.notice = Some(("Saving the backup...".into(), false));
+        self.notice = Some((tr(Msg::SavingBackup).into(), false));
         self.backup = Some(BackupTask::Export { rx, path });
     }
 
@@ -469,18 +491,18 @@ impl LibraryApp {
         let existing = match db.list(None, None) {
             Ok(items) => items,
             Err(e) => {
-                self.notice = Some((format!("Cannot read the library: {e}"), true));
+                self.notice = Some((tf(Msg::CannotReadLibrary, &[&e]), true));
                 return;
             }
         };
-        let Some(path) = rfd::FileDialog::new().add_filter("Backup (ZIP)", &["zip"]).pick_file() else {
+        let Some(path) = rfd::FileDialog::new().add_filter(tr(Msg::FilterBackupZip), &["zip"]).pick_file() else {
             return;
         };
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let _ = tx.send(backup::plan_import(&path, &existing, &config::covers_dir()));
         });
-        self.notice = Some(("Reading the backup...".into(), false));
+        self.notice = Some((tr(Msg::ReadingBackup).into(), false));
         self.backup = Some(BackupTask::Import(rx));
     }
 
@@ -493,7 +515,7 @@ impl LibraryApp {
         };
         let outcome = match polled {
             Err(TryRecvError::Empty) => return ctx.request_repaint_after(Duration::from_millis(100)),
-            Err(TryRecvError::Disconnected) => Err("The backup stopped unexpectedly".to_string()),
+            Err(TryRecvError::Disconnected) => Err(tr(Msg::BackupStopped).to_string()),
             Ok(res) => res,
         };
         let task = self.backup.take();
@@ -514,11 +536,11 @@ impl LibraryApp {
                     }
                     Err(e) => {
                         plan.discard_covers(&config::covers_dir());
-                        (format!("Import failed, nothing was added: {e}"), true)
+                        (tf(Msg::ImportFailed, &[&e]), true)
                     }
                 }
             }
-            (Ok(Done::Export(_)), _) => ("Backup finished".into(), false),
+            (Ok(Done::Export(_)), _) => (tr(Msg::BackupFinished).into(), false),
         });
     }
 
@@ -554,11 +576,11 @@ impl LibraryApp {
             Category::Movie => {
                 let Some(key) = self.tmdb_key.clone() else {
                     self.lookup.editing_key = true;
-                    return self.lookup.message = Some(("Enter your TMDB API key first".into(), true));
+                    return self.lookup.message = Some((tr(Msg::EnterTmdbKey).into(), true));
                 };
                 let title = form.title.clone();
                 if title.trim().is_empty() {
-                    return self.lookup.message = Some(("Fill in the Title first".into(), true));
+                    return self.lookup.message = Some((tr(Msg::FillTitleFirst).into(), true));
                 }
                 thread::spawn(move || {
                     let _ = tx.send(tmdb::search(&key, &title).map(Found::Movies));
@@ -572,7 +594,7 @@ impl LibraryApp {
     fn save_key(&mut self) {
         let key = self.lookup.key_input.trim().to_string();
         if !tmdb::is_valid_key(&key) {
-            self.lookup.message = Some(("That does not look like a TMDB key (letters, digits, dots only)".into(), true));
+            self.lookup.message = Some((tr(Msg::BadTmdbKeyFormat).into(), true));
             return;
         }
         match config::save_tmdb_key(&key) {
@@ -580,7 +602,7 @@ impl LibraryApp {
                 self.tmdb_key = Some(key);
                 self.lookup.key_input.clear();
                 self.lookup.editing_key = false;
-                self.lookup.message = Some(("Key saved. Press Find online.".into(), false));
+                self.lookup.message = Some((tr(Msg::KeySaved).into(), false));
             }
             Err(e) => self.lookup.message = Some((e, true)),
         }
@@ -596,7 +618,7 @@ impl LibraryApp {
             Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
             Err(TryRecvError::Disconnected) => {
                 self.lookup.rx = None;
-                self.lookup.message = Some(("Search stopped unexpectedly".into(), true));
+                self.lookup.message = Some((tr(Msg::SearchStopped).into(), true));
             }
             Ok(res) => {
                 self.lookup.rx = None;
@@ -607,7 +629,7 @@ impl LibraryApp {
                     Err(e) => self.lookup.message = Some((e, true)),
                 }
                 if !self.lookup.has_results() && self.lookup.message.is_none() {
-                    self.lookup.message = Some(("Nothing found. Check the spelling".into(), false));
+                    self.lookup.message = Some((tr(Msg::NothingFound).into(), false));
                 }
             }
         }
@@ -616,7 +638,11 @@ impl LibraryApp {
     fn tabs_ui(&mut self, ui: &mut egui::Ui) {
         let mut new_tab = self.tab;
         ui.columns(3, |cols| {
-            let tabs = [(Category::Music, "CD"), (Category::Movie, "DVD / BLU-RAY"), (Category::Book, "BOOKS")];
+            let tabs = [
+                (Category::Music, tr(Msg::TabMusic)),
+                (Category::Movie, tr(Msg::TabMovies)),
+                (Category::Book, tr(Msg::TabBooks)),
+            ];
             for (i, (cat, label)) in tabs.into_iter().enumerate() {
                 let ui = &mut cols[i];
                 let accent = theme::accent(cat);
@@ -663,7 +689,11 @@ impl LibraryApp {
         // First row: what to show on the left, actions on the right.
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            for (f, label) in [(StatusFilter::All, "All"), (StatusFilter::Owned, "Owned"), (StatusFilter::Wishlist, "Wishlist")] {
+            for (f, label) in [
+                (StatusFilter::All, tr(Msg::All)),
+                (StatusFilter::Owned, tr(Msg::Owned)),
+                (StatusFilter::Wishlist, tr(Msg::Wishlist)),
+            ] {
                 if theme::seg(ui, self.filter == f, label, accent).clicked() {
                     self.filter = f;
                 }
@@ -672,19 +702,34 @@ impl LibraryApp {
             ui.label(RichText::new(self.count_text()).color(TEXT_DIM));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                if theme::primary_button(ui, "+ Add", accent).on_hover_text("Add an item (Ctrl+N)").clicked() {
+                // The language picker sits at the far right.
+                let mut picked = self.lang;
+                egui::ComboBox::from_id_salt("language")
+                    .width(96.0)
+                    .selected_text(self.lang.native_name())
+                    .show_ui(ui, |ui| {
+                        for l in Lang::ALL {
+                            ui.selectable_value(&mut picked, l, l.native_name());
+                        }
+                    })
+                    .response
+                    .on_hover_text(tr(Msg::LanguageHover));
+                if picked != self.lang {
+                    self.set_language(picked);
+                }
+                if theme::primary_button(ui, tr(Msg::AddButton), accent).on_hover_text(tr(Msg::AddHover)).clicked() {
                     self.open_form(Form::new(self.tab));
                 }
-                if ui.button("Spent").on_hover_text("Money spent, per category").clicked() {
+                if ui.button(tr(Msg::SpentButton)).on_hover_text(tr(Msg::SpentHover)).clicked() {
                     self.stats_open = !self.stats_open;
                 }
                 ui.add_enabled_ui(self.backup.is_none() && self.db.is_some(), |ui| {
-                    ui.menu_button("Backup", |ui| {
-                        if ui.button("Export backup...").clicked() {
+                    ui.menu_button(tr(Msg::BackupMenu), |ui| {
+                        if ui.button(tr(Msg::ExportBackup)).clicked() {
                             ui.close_menu();
                             do_export = true;
                         }
-                        if ui.button("Import backup...").clicked() {
+                        if ui.button(tr(Msg::ImportBackup)).clicked() {
                             ui.close_menu();
                             do_import = true;
                         }
@@ -706,23 +751,20 @@ impl LibraryApp {
             ui.add(
                 egui::TextEdit::singleline(&mut self.search)
                     .id(search_id)
-                    .hint_text("Search this tab (Ctrl+F)")
+                    .hint_text(tr(Msg::SearchHint))
                     .margin(egui::Margin::symmetric(8, 7))
                     .desired_width(320.0),
             )
-            .on_hover_text(
-                "Title, artist / director / author, label / studio / publisher, barcode / ISBN and notes. \
-                 All words must match.",
-            );
+            .on_hover_text(tr(Msg::SearchHover));
             if self.focus_search {
                 ui.memory_mut(|m| m.request_focus(search_id));
                 self.focus_search = false;
             }
-            if !self.search.is_empty() && ui.small_button("Clear").clicked() {
+            if !self.search.is_empty() && ui.small_button(tr(Msg::ClearSmall)).clicked() {
                 self.search.clear();
             }
             ui.add_space(6.0);
-            ui.label(RichText::new("Sort").color(TEXT_DIM));
+            ui.label(RichText::new(tr(Msg::SortLabel)).color(TEXT_DIM));
             egui::ComboBox::from_id_salt("sort").selected_text(self.sort.label()).show_ui(ui, |ui| {
                 for key in SortKey::ALL {
                     ui.selectable_value(&mut self.sort, key, key.label());
@@ -730,13 +772,13 @@ impl LibraryApp {
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                for (d, label) in [(Density::Compact, "Compact"), (Density::Roomy, "Roomy")] {
+                for (d, label) in [(Density::Compact, tr(Msg::DensityCompact)), (Density::Roomy, tr(Msg::DensityRoomy))] {
                     if theme::seg(ui, self.density == d, label, accent).clicked() {
                         self.density = d;
                     }
                 }
                 ui.add_space(10.0);
-                for (v, label) in [(ViewMode::Grid, "Grid"), (ViewMode::List, "List")] {
+                for (v, label) in [(ViewMode::Grid, tr(Msg::ViewGrid)), (ViewMode::List, tr(Msg::ViewList))] {
                     if theme::seg(ui, self.view == v, label, accent).clicked() {
                         self.view = v;
                     }
@@ -763,7 +805,7 @@ impl LibraryApp {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(text).color(color));
-                        if dismiss && ui.small_button("Dismiss").clicked() {
+                        if dismiss && ui.small_button(tr(Msg::Dismiss)).clicked() {
                             clicked = true;
                         }
                     });
@@ -796,19 +838,19 @@ impl LibraryApp {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             if self.rows.is_empty() {
-                let (noun, glyph) = match tab {
-                    Category::Music => ("CDs", "CD"),
-                    Category::Movie => ("movies or series", "DVD"),
-                    Category::Book => ("books", "BOOK"),
+                let (empty_text, glyph) = match tab {
+                    Category::Music => (Msg::NoCdsYet, "CD"),
+                    Category::Movie => (Msg::NoMoviesYet, "DVD"),
+                    Category::Book => (Msg::NoBooksYet, tr(Msg::GlyphBook)),
                 };
                 let no_matches = !self.all.is_empty();
                 let (headline, hint) = if no_matches {
-                    (format!("No matches for \u{201C}{}\u{201D}", self.search.trim()), "Try fewer words, or clear the search.".to_string())
+                    (tf(Msg::NoMatches, &[&self.search.trim()]), tr(Msg::NoMatchesHint).to_string())
                 } else if self.filter != StatusFilter::All {
-                    let which = if self.filter == StatusFilter::Owned { "Owned" } else { "Wishlist" };
-                    (format!("Nothing marked {which} here"), "Switch the filter to All to see everything in this tab.".to_string())
+                    let nothing = if self.filter == StatusFilter::Owned { Msg::NothingOwned } else { Msg::NothingWishlist };
+                    (tr(nothing).to_string(), tr(Msg::NothingHint).to_string())
                 } else {
-                    (format!("No {noun} yet"), "Add one by hand, or use Find online in the form to fill it in for you.".to_string())
+                    (tr(empty_text).to_string(), tr(Msg::EmptyHint).to_string())
                 };
                 ui.add_space(60.0);
                 ui.vertical_centered(|ui| {
@@ -823,10 +865,10 @@ impl LibraryApp {
                     ui.label(RichText::new(hint).size(16.0).color(TEXT_DIM));
                     ui.add_space(8.0);
                     if no_matches {
-                        if ui.button("Clear search").clicked() {
+                        if ui.button(tr(Msg::ClearSearch)).clicked() {
                             clear_search = true;
                         }
-                    } else if self.filter == StatusFilter::All && theme::primary_button(ui, "+ Add item", accent).clicked() {
+                    } else if self.filter == StatusFilter::All && theme::primary_button(ui, tr(Msg::AddItemButton), accent).clicked() {
                         want_add = true;
                     }
                 });
@@ -886,7 +928,7 @@ impl LibraryApp {
     fn form_window(&mut self, ctx: &egui::Context) {
         let Some(mut form) = self.form.take() else { return };
         let mut action = FormAction::None;
-        let title = if form.id.is_some() { "Edit item" } else { "Add item" };
+        let title = if form.id.is_some() { tr(Msg::FormEdit) } else { tr(Msg::FormAdd) };
         let accent = theme::accent(form.category);
         egui::Window::new(title)
             .title_bar(false)
@@ -918,11 +960,8 @@ impl LibraryApp {
                 if picked.is_some() {
                     self.lookup.clear_results();
                     let text = match form.category {
-                        Category::Book => {
-                            "Filled in. The year is the first publication year, check it against your edition. \
-                             The cover is downloaded when you press Save."
-                        }
-                        _ => "Filled in. The cover is downloaded when you press Save.",
+                        Category::Book => tr(Msg::PickedBook),
+                        _ => tr(Msg::PickedDefault),
                     };
                     self.lookup.message = Some((text.into(), false));
                 }
@@ -952,7 +991,7 @@ impl LibraryApp {
                                 covers::remove_cached(old);
                             }
                         }
-                        Err(e) => self.error = Some(format!("Cannot delete: {e}")),
+                        Err(e) => self.error = Some(tf(Msg::CannotDelete, &[&e])),
                     }
                 }
                 self.reload();
@@ -966,7 +1005,7 @@ impl LibraryApp {
             return;
         }
         let mut close = false;
-        egui::Window::new("Money spent")
+        egui::Window::new("money_spent")
             .title_bar(false)
             .frame(theme::window_frame())
             .collapsible(false)
@@ -975,15 +1014,15 @@ impl LibraryApp {
             .show(ctx, |ui| {
                 ui.set_width(STATS_W);
                 ui.spacing_mut().item_spacing.y = 8.0;
-                close = theme::window_header(ui, "Money spent", ACCENT);
+                close = theme::window_header(ui, tr(Msg::StatsTitle), ACCENT);
                 let s = &self.stats;
-                stats_block(ui, "Music", s.category(Category::Music), theme::accent(Category::Music));
-                stats_block(ui, "Movies & series", s.category(Category::Movie), theme::accent(Category::Movie));
-                stats_block(ui, "Books", s.category(Category::Book), theme::accent(Category::Book));
+                stats_block(ui, tr(Msg::StatsMusic), s.category(Category::Music), theme::accent(Category::Music));
+                stats_block(ui, tr(Msg::StatsMovies), s.category(Category::Movie), theme::accent(Category::Movie));
+                stats_block(ui, tr(Msg::StatsBooks), s.category(Category::Book), theme::accent(Category::Book));
                 ui.separator();
-                stats_block(ui, "All categories", &s.overall(), ACCENT);
+                stats_block(ui, tr(Msg::StatsAll), &s.overall(), ACCENT);
                 ui.label(
-                    RichText::new("Only items marked Owned count as spent. Currencies are never converted.")
+                    RichText::new(tr(Msg::StatsNote))
                         .size(12.0)
                         .color(TEXT_DIM),
                 );
@@ -1060,7 +1099,7 @@ impl LibraryApp {
                 self.pending = None;
                 if let Some(f) = &mut self.form {
                     f.busy = false;
-                    f.error = Some("Download stopped unexpectedly".into());
+                    f.error = Some(tr(Msg::DownloadStopped).into());
                 }
             }
             Ok(res) => {
@@ -1085,8 +1124,8 @@ impl LibraryApp {
                             || url.starts_with(openlibrary::COVERS_HOST);
                         // Open Library may answer a missing cover with a blank non-JPEG image
                         // instead of 404 (not documented either way), so that counts as a miss too.
-                        let blank_placeholder = e == covers::NOT_SUPPORTED && url.starts_with(openlibrary::COVERS_HOST);
-                        if (e == covers::NOT_FOUND || blank_placeholder) && from_catalog {
+                        let blank_placeholder = e == covers::not_supported() && url.starts_with(openlibrary::COVERS_HOST);
+                        if (e == covers::not_found() || blank_placeholder) && from_catalog {
                             // A catalog may have no art for the item: save it without a new cover.
                             let mut data = pending.data;
                             data.cover_path = form.original_cover.clone();
@@ -1145,7 +1184,7 @@ enum Done {
 
 /// Drop-down list of currencies. A code that is not in the list (old data) stays selectable.
 fn currency_picker(ui: &mut egui::Ui, currency: &mut String) {
-    let text = if currency.is_empty() { "Currency" } else { currency.as_str() };
+    let text = if currency.is_empty() { tr(Msg::CurrencyPlaceholder) } else { currency.as_str() };
     egui::ComboBox::from_id_salt("currency").width(70.0).height(360.0).selected_text(text).show_ui(ui, |ui| {
         let current = currency.clone();
         if !current.is_empty() && !CURRENCIES.contains(&current.as_str()) {
@@ -1157,19 +1196,14 @@ fn currency_picker(ui: &mut egui::Ui, currency: &mut String) {
     });
 }
 
-fn plural(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
-}
-
 fn export_summary(r: &ExportReport, path: &Path) -> String {
-    let mut text = format!(
-        "Backup saved to {}: {}, {}.",
-        path.display(),
-        plural(r.items, "item", "items"),
-        plural(r.covers, "cover", "covers"),
+    let mut text = tf(
+        Msg::BackupSaved,
+        &[&path.display(), &tp(Msg::ItemsCount, r.items, &[&r.items]), &tp(Msg::CoversCount, r.covers, &[&r.covers])],
     );
     if r.covers_missing > 0 {
-        text.push_str(&format!(" {} not included (file missing).", plural(r.covers_missing, "cover was", "covers were")));
+        text.push(' ');
+        text.push_str(&tp(Msg::CoversNotIncluded, r.covers_missing, &[&r.covers_missing]));
     }
     text
 }
@@ -1177,18 +1211,18 @@ fn export_summary(r: &ExportReport, path: &Path) -> String {
 fn import_summary(p: &ImportPlan) -> String {
     let mut parts = Vec::new();
     if p.new_items.is_empty() {
-        parts.push("Nothing new to import.".to_string());
+        parts.push(tr(Msg::NothingToImport).to_string());
     } else {
-        parts.push(format!("Imported {}.", plural(p.new_items.len(), "item", "items")));
+        parts.push(tp(Msg::ImportedItems, p.new_items.len(), &[&p.new_items.len()]));
     }
     if p.duplicates > 0 {
-        parts.push(format!("{} already in the library, skipped.", plural(p.duplicates, "item was", "items were")));
+        parts.push(tp(Msg::DuplicatesSkipped, p.duplicates, &[&p.duplicates]));
     }
     if p.invalid > 0 {
-        parts.push(format!("{} in the file could not be read, skipped.", plural(p.invalid, "entry", "entries")));
+        parts.push(tp(Msg::InvalidEntries, p.invalid, &[&p.invalid]));
     }
     if p.covers_missing > 0 {
-        parts.push(format!("{} could not be restored.", plural(p.covers_missing, "cover", "covers")));
+        parts.push(tp(Msg::CoversNotRestored, p.covers_missing, &[&p.covers_missing]));
     }
     parts.join(" ")
 }
@@ -1196,8 +1230,8 @@ fn import_summary(p: &ImportPlan) -> String {
 
 fn status_style(status: Status) -> (&'static str, Color32) {
     match status {
-        Status::Owned => ("Owned", GREEN),
-        Status::Wishlist => ("Wishlist", RED),
+        Status::Owned => (tr(Msg::Owned), GREEN),
+        Status::Wishlist => (tr(Msg::Wishlist), RED),
     }
 }
 
@@ -1223,21 +1257,26 @@ fn stats_block(ui: &mut egui::Ui, title: &str, c: &CategoryStats, accent: Color3
             for line in spent {
                 ui.label(RichText::new(line).size(24.0).strong().color(GOLD));
             }
-            let mut owned = format!("{} owned", c.owned_count);
+            let mut owned = tf(Msg::StatOwned, &[&c.owned_count]);
             if c.owned_unpriced > 0 {
-                owned.push_str(&format!(", {} without a price (not counted)", c.owned_unpriced));
+                owned.push_str(", ");
+                owned.push_str(&tf(Msg::StatUnpricedNotCounted, &[&c.owned_unpriced]));
             }
             ui.label(RichText::new(owned).size(14.0).color(TEXT_DIM));
             if c.wishlist_count > 0 {
-                let mut text = format!("Wishlist: {}", plural(c.wishlist_count, "item", "items"));
+                let count = tp(Msg::ItemsCount, c.wishlist_count, &[&c.wishlist_count]);
                 let sums = stats::lines(&c.wishlist);
-                if !sums.is_empty() {
-                    text = format!("Wishlist: {}  ({}", sums.join(" + "), plural(c.wishlist_count, "item", "items"));
+                let body = if sums.is_empty() {
+                    count
+                } else {
+                    let mut inner = count;
                     if c.wishlist_unpriced > 0 {
-                        text.push_str(&format!(", {} without a price", c.wishlist_unpriced));
+                        inner.push_str(", ");
+                        inner.push_str(&tf(Msg::StatWithoutPrice, &[&c.wishlist_unpriced]));
                     }
-                    text.push(')');
-                }
+                    format!("{}  ({inner})", sums.join(" + "))
+                };
+                let text = tf(Msg::StatWishlist, &[&body]);
                 ui.label(RichText::new(text).size(14.0).color(RED));
             }
         });
@@ -1328,7 +1367,7 @@ fn row_ui(ui: &mut egui::Ui, row: &Row, m: &Metrics, accent: Color32) -> bool {
                 if let Some(l) = &d.label_or_studio {
                     meta.push(l.clone());
                 }
-                meta.push(d.format.as_str().to_string());
+                meta.push(format_label(&d.format));
                 ui.add(line(RichText::new(meta.join("  \u{B7}  ")).size(m.meta).color(TEXT_DIM)));
             });
 
@@ -1425,49 +1464,49 @@ fn form_ui(ui: &mut egui::Ui, f: &mut Form, lookup: &mut Lookup, has_key: bool, 
     if !formats.contains(&f.format) {
         formats.push(f.format.clone()); // keep unknown formats editable
     }
-    let current_format = f.format.as_str().to_string();
+    let current_format = format_label(&f.format);
 
     let busy = f.busy;
     ui.add_enabled_ui(!busy, |ui| {
     search_ui(ui, lookup, category, has_key, &mut action);
     ui.add_space(6.0);
     egui::Grid::new("item_form").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
-        ui.label("Title");
+        ui.label(tr(Msg::LabelTitle));
         ui.add(egui::TextEdit::singleline(&mut f.title).desired_width(410.0));
         ui.end_row();
 
         ui.label(match category {
-            Category::Music => "Artist",
-            Category::Movie => "Director",
-            Category::Book => "Author",
+            Category::Music => tr(Msg::LabelArtist),
+            Category::Movie => tr(Msg::LabelDirector),
+            Category::Book => tr(Msg::LabelAuthor),
         });
         ui.add(egui::TextEdit::singleline(&mut f.creator).desired_width(410.0));
         ui.end_row();
 
-        ui.label("Year");
+        ui.label(tr(Msg::LabelYear));
         ui.add(egui::TextEdit::singleline(&mut f.year).desired_width(80.0));
         ui.end_row();
 
         ui.label(match category {
-            Category::Music => "Label",
-            Category::Movie => "Studio",
-            Category::Book => "Publisher",
+            Category::Music => tr(Msg::LabelRecordLabel),
+            Category::Movie => tr(Msg::LabelStudio),
+            Category::Book => tr(Msg::LabelPublisher),
         });
         ui.add(egui::TextEdit::singleline(&mut f.label_or_studio).desired_width(410.0));
         ui.end_row();
 
-        ui.label("Format");
+        ui.label(tr(Msg::LabelFormat));
         egui::ComboBox::from_id_salt("format").selected_text(current_format).show_ui(ui, |ui| {
             for opt in &formats {
-                ui.selectable_value(&mut f.format, opt.clone(), opt.as_str());
+                ui.selectable_value(&mut f.format, opt.clone(), format_label(opt));
             }
         });
         ui.end_row();
 
-        ui.label("Status");
+        ui.label(tr(Msg::LabelStatus));
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            for (status, label) in [(Status::Owned, "Owned"), (Status::Wishlist, "Wishlist")] {
+            for (status, label) in [(Status::Owned, tr(Msg::Owned)), (Status::Wishlist, tr(Msg::Wishlist))] {
                 if theme::seg(ui, f.status == status, label, accent).clicked() {
                     f.status = status;
                 }
@@ -1475,26 +1514,26 @@ fn form_ui(ui: &mut egui::Ui, f: &mut Form, lookup: &mut Lookup, has_key: bool, 
         });
         ui.end_row();
 
-        ui.label("Price");
+        ui.label(tr(Msg::LabelPrice));
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut f.price).hint_text("12.99").desired_width(90.0));
             currency_picker(ui, &mut f.currency);
         });
         ui.end_row();
 
-        ui.label("Store link");
+        ui.label(tr(Msg::LabelStoreLink));
         ui.add(egui::TextEdit::singleline(&mut f.url).desired_width(410.0));
         ui.end_row();
 
-        ui.label("Cover");
+        ui.label(tr(Msg::LabelCover));
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut f.cover_path)
-                    .hint_text("png/jpg file or http(s) link")
+                    .hint_text(tr(Msg::CoverHint))
                     .desired_width(250.0),
             );
-            if ui.button("Browse…").clicked() {
-                let picked = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg"]).pick_file();
+            if ui.button(tr(Msg::Browse)).clicked() {
+                let picked = rfd::FileDialog::new().add_filter(tr(Msg::FilterImages), &["png", "jpg", "jpeg"]).pick_file();
                 if let Some(p) = picked {
                     f.cover_path = p.display().to_string();
                 }
@@ -1502,11 +1541,11 @@ fn form_ui(ui: &mut egui::Ui, f: &mut Form, lookup: &mut Lookup, has_key: bool, 
         });
         ui.end_row();
 
-        ui.label(if category == Category::Book { "ISBN" } else { "Barcode" });
+        ui.label(if category == Category::Book { tr(Msg::LabelIsbn) } else { tr(Msg::LabelBarcode) });
         ui.add(egui::TextEdit::singleline(&mut f.barcode).desired_width(200.0));
         ui.end_row();
 
-        ui.label("Notes");
+        ui.label(tr(Msg::LabelNotes));
         ui.add(egui::TextEdit::multiline(&mut f.notes).desired_rows(3).desired_width(410.0));
         ui.end_row();
     });
@@ -1521,29 +1560,29 @@ fn form_ui(ui: &mut egui::Ui, f: &mut Form, lookup: &mut Lookup, has_key: bool, 
     if busy {
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.label("Downloading cover…");
+            ui.label(tr(Msg::DownloadingCover));
         });
         return FormAction::None;
     }
 
     ui.separator();
     ui.horizontal(|ui| {
-        if theme::primary_button(ui, "Save", accent).clicked() {
+        if theme::primary_button(ui, tr(Msg::Save), accent).clicked() {
             action = FormAction::Save;
         }
-        if ui.button("Cancel").clicked() {
+        if ui.button(tr(Msg::Cancel)).clicked() {
             action = FormAction::Cancel;
         }
         if f.id.is_some() {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if f.confirm_delete {
-                    if ui.button(RichText::new("Yes, delete").color(RED)).clicked() {
+                    if ui.button(RichText::new(tr(Msg::YesDelete)).color(RED)).clicked() {
                         action = FormAction::Delete;
                     }
-                    if ui.button("No").clicked() {
+                    if ui.button(tr(Msg::No)).clicked() {
                         f.confirm_delete = false;
                     }
-                } else if ui.button(RichText::new("Delete").color(RED)).clicked() {
+                } else if ui.button(RichText::new(tr(Msg::Delete)).color(RED)).clicked() {
                     f.confirm_delete = true;
                 }
             });
@@ -1557,9 +1596,9 @@ fn search_ui(ui: &mut egui::Ui, lookup: &mut Lookup, category: Category, has_key
     let movie = category == Category::Movie;
     ui.horizontal(|ui| {
         let label = match category {
-            Category::Music => "Find online (MusicBrainz)",
-            Category::Movie => "Find online (TMDB)",
-            Category::Book => "Find online (Open Library)",
+            Category::Music => tr(Msg::FindMusic),
+            Category::Movie => tr(Msg::FindMovie),
+            Category::Book => tr(Msg::FindBook),
         };
         if ui.add_enabled(!lookup.searching(), egui::Button::new(label)).clicked() {
             *action = FormAction::Search;
@@ -1568,14 +1607,14 @@ fn search_ui(ui: &mut egui::Ui, lookup: &mut Lookup, category: Category, has_key
             ui.spinner();
         }
         let hint = match category {
-            Category::Music => "Uses the Barcode, or Title + Artist",
-            Category::Movie => "Movies and series, by Title",
-            Category::Book => "Uses the ISBN, or Title + Author",
+            Category::Music => tr(Msg::HintMusic),
+            Category::Movie => tr(Msg::HintMovie),
+            Category::Book => tr(Msg::HintBook),
         };
         ui.label(RichText::new(hint).size(13.0).color(TEXT_DIM));
         if movie && has_key {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.small_button("API key").clicked() {
+                if ui.small_button(tr(Msg::ApiKeyButton)).clicked() {
                     *action = FormAction::ToggleKey;
                 }
             });
@@ -1584,12 +1623,12 @@ fn search_ui(ui: &mut egui::Ui, lookup: &mut Lookup, category: Category, has_key
     if movie && (lookup.editing_key || !has_key) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label("TMDB API key");
+            ui.label(tr(Msg::TmdbKeyLabel));
             ui.add(egui::TextEdit::singleline(&mut lookup.key_input).password(true).desired_width(260.0));
-            if ui.button("Save key").clicked() {
+            if ui.button(tr(Msg::SaveKey)).clicked() {
                 *action = FormAction::SaveKey;
             }
-            ui.hyperlink_to("Get a free key", "https://www.themoviedb.org/settings/api");
+            ui.hyperlink_to(tr(Msg::GetFreeKey), "https://www.themoviedb.org/settings/api");
         });
     }
     if let Some((text, is_error)) = &lookup.message {
@@ -1616,7 +1655,7 @@ fn search_ui(ui: &mut egui::Ui, lookup: &mut Lookup, category: Category, has_key
                                 ui.add(line(RichText::new(details).size(13.0).color(TEXT_DIM)));
                             });
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui.button("Use").clicked() {
+                                if ui.button(tr(Msg::UseButton)).clicked() {
                                     *action = FormAction::Pick(i);
                                 }
                             });
@@ -1633,7 +1672,7 @@ fn search_ui(ui: &mut egui::Ui, lookup: &mut Lookup, category: Category, has_key
         }
         Category::Book => {
             ui.add_space(4.0);
-            ui.hyperlink_to(RichText::new(openlibrary::CREDIT).size(11.0), openlibrary::SITE);
+            ui.hyperlink_to(RichText::new(tr(Msg::BookCredit)).size(11.0), openlibrary::SITE);
         }
     }
 }

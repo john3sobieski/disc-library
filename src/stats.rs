@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use crate::form::format_price;
+use crate::i18n::{tr, Msg};
 use crate::models::{Category, Item, ItemData, Status};
 
 /// Totals for one category. Keys of the maps are upper-case currency codes, `""` means
@@ -93,7 +94,7 @@ pub fn compute(items: &[Item]) -> Stats {
 /// "19.99 EUR", or "19.99 (no currency)" for old data without a currency.
 pub fn amount_text(currency: &str, minor: i64) -> String {
     if currency.is_empty() {
-        format!("{} (no currency)", format_price(minor, None))
+        format!("{} {}", format_price(minor, None), tr(Msg::NoCurrency))
     } else {
         format_price(minor, Some(currency))
     }

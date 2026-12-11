@@ -21,6 +21,8 @@ fn exe_dir() -> PathBuf {
 struct InstallConfig {
     data_dir: Option<PathBuf>,
     currency: Option<String>,
+    /// Language code picked in the installer (`en`, `ru`, `es`, `de`, `fr`).
+    language: Option<String>,
 }
 
 /// Parses `key=value` lines (`#` and `;` start comments). Unknown keys are ignored, a BOM is skipped.
@@ -37,6 +39,7 @@ fn parse_install(text: &str) -> InstallConfig {
             // A relative path would depend on the working directory, so only absolute ones count.
             "data_dir" if Path::new(value).is_absolute() => cfg.data_dir = Some(PathBuf::from(value)),
             "currency" if !value.is_empty() => cfg.currency = Some(value.to_ascii_uppercase()),
+            "language" if !value.is_empty() => cfg.language = Some(value.to_ascii_lowercase()),
             _ => {}
         }
     }
@@ -53,6 +56,11 @@ fn install_config() -> &'static InstallConfig {
 /// Currency chosen in the installer (uppercase), if any. The caller checks it against its own list.
 pub fn installer_currency() -> Option<String> {
     install_config().currency.clone()
+}
+
+/// Language chosen in the installer (lowercase code), if any. The caller checks it against its own list.
+pub fn installer_language() -> Option<String> {
+    install_config().language.clone()
 }
 
 /// Where the library, covers and settings live: the folder chosen in the installer,
@@ -119,7 +127,7 @@ fn write_values(path: &Path, values: &[(&str, &str)]) -> Result<(), String> {
         settings.insert((*k).into(), serde_json::Value::String((*v).to_string()));
     }
     let text = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
-    fs::write(path, text).map_err(|e| format!("Cannot save settings: {e}"))
+    fs::write(path, text).map_err(|e| crate::i18n::tf(crate::i18n::Msg::CannotSaveSettings, &[&e]))
 }
 
 /// A string setting from `settings.json` (view options and the like).
@@ -172,6 +180,7 @@ mod tests {
         let cfg = parse_install(&text);
         assert_eq!(cfg.data_dir, Some(dir));
         assert_eq!(cfg.currency.as_deref(), Some("USD"));
+        assert_eq!(cfg.language.as_deref(), Some("ru"));
     }
 
     #[test]

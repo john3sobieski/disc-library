@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::config;
+use crate::i18n::{tf, tr, Msg};
 
 /// Upper bound for one cover file, local or downloaded.
 pub const MAX_BYTES: u64 = 15 * 1024 * 1024;
@@ -36,17 +37,20 @@ pub fn extension_by_magic(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// Error text for a file that is not a PNG or JPEG.
-pub const NOT_SUPPORTED: &str = "Only PNG and JPEG covers are supported";
+/// Error text for a file that is not a PNG or JPEG. Callers compare errors with it, so it is
+/// always built in the current language.
+pub fn not_supported() -> String {
+    tr(Msg::CoverNotSupported).to_string()
+}
 
 /// Writes the image into `dir` under a unique name and returns that file name.
 fn store_bytes_in(dir: &Path, bytes: &[u8]) -> Result<String, String> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let ext = extension_by_magic(bytes).ok_or(NOT_SUPPORTED)?;
-    fs::create_dir_all(dir).map_err(|e| format!("Cannot create covers folder: {e}"))?;
+    let ext = extension_by_magic(bytes).ok_or_else(not_supported)?;
+    fs::create_dir_all(dir).map_err(|e| tf(Msg::CoverCannotCreateFolder, &[&e]))?;
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let name = format!("cover-{nanos}-{}.{ext}", COUNTER.fetch_add(1, Ordering::Relaxed));
-    fs::write(dir.join(&name), bytes).map_err(|e| format!("Cannot save cover: {e}"))?;
+    fs::write(dir.join(&name), bytes).map_err(|e| tf(Msg::CoverCannotSave, &[&e]))?;
     Ok(name)
 }
 
@@ -61,19 +65,21 @@ pub fn store_in(dir: &Path, bytes: &[u8]) -> Result<String, String> {
 
 /// Copies a local image into the cache. Returns the path to store in the database.
 pub fn import_file(src: &Path) -> Result<String, String> {
-    let file = fs::File::open(src).map_err(|e| format!("Cannot read cover file: {e}"))?;
+    let file = fs::File::open(src).map_err(|e| tf(Msg::CoverCannotRead, &[&e]))?;
     let mut buf = Vec::new();
     file.take(MAX_BYTES + 1)
         .read_to_end(&mut buf)
-        .map_err(|e| format!("Cannot read cover file: {e}"))?;
+        .map_err(|e| tf(Msg::CoverCannotRead, &[&e]))?;
     if buf.len() as u64 > MAX_BYTES {
-        return Err("Cover file is too large (limit 15 MB)".into());
+        return Err(tr(Msg::CoverFileTooLarge).into());
     }
     store_bytes(&buf)
 }
 
 /// Error text for an HTTP 404 on a cover URL (the Cover Art Archive has no art for many releases).
-pub const NOT_FOUND: &str = "No cover found at that address (HTTP 404)";
+pub fn not_found() -> String {
+    tr(Msg::CoverNotFound).to_string()
+}
 
 /// Downloads an image into the cache. Blocking: call it from a background thread.
 pub fn download(url: &str) -> Result<String, String> {
@@ -82,16 +88,16 @@ pub fn download(url: &str) -> Result<String, String> {
         .user_agent("disc-library/0.1")
         .build();
     let resp = agent.get(url.trim()).call().map_err(|e| match e {
-        ureq::Error::Status(404, _) => NOT_FOUND.to_string(),
-        other => format!("Download failed: {other}"),
+        ureq::Error::Status(404, _) => not_found(),
+        other => tf(Msg::DownloadFailed, &[&other]),
     })?;
     let mut buf = Vec::new();
     resp.into_reader()
         .take(MAX_BYTES + 1)
         .read_to_end(&mut buf)
-        .map_err(|e| format!("Download failed: {e}"))?;
+        .map_err(|e| tf(Msg::DownloadFailed, &[&e]))?;
     if buf.len() as u64 > MAX_BYTES {
-        return Err("Image is too large (limit 15 MB)".into());
+        return Err(tr(Msg::ImageTooLarge).into());
     }
     store_bytes(&buf)
 }

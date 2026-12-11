@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::i18n::{tf, tr, Msg};
+
 const SEARCH_URL: &str = "https://musicbrainz.org/ws/2/release/";
 const RESULT_LIMIT: &str = "10";
 const MIN_GAP: Duration = Duration::from_millis(1100);
@@ -58,12 +60,12 @@ pub fn build_query(barcode: &str, title: &str, artist: &str) -> Result<String, S
     let digits: String = barcode.chars().filter(|c| !c.is_whitespace() && *c != '-').collect();
     if !digits.is_empty() {
         if !(8..=14).contains(&digits.len()) || !digits.chars().all(|c| c.is_ascii_digit()) {
-            return Err("Barcode must be 8 to 14 digits".into());
+            return Err(tr(Msg::BarcodeDigits).into());
         }
         return Ok(format!("barcode:{digits}"));
     }
     if title.trim().is_empty() {
-        return Err("Fill in the Barcode or the Title first".into());
+        return Err(tr(Msg::FillBarcodeOrTitle).into());
     }
     let mut q = format!("release:{}", quote(title));
     if !artist.trim().is_empty() {
@@ -104,16 +106,16 @@ pub fn search(query: &str) -> Result<Vec<Candidate>, String> {
         .call()
         .map_err(|e| match e {
             ureq::Error::Status(503, _) | ureq::Error::Status(429, _) => {
-                "MusicBrainz is busy or rate-limited. Wait a few seconds and try again".to_string()
+                tf(Msg::ApiBusy, &[&"MusicBrainz"])
             }
-            ureq::Error::Status(code, _) => format!("MusicBrainz answered with HTTP {code}"),
-            other => format!("Cannot reach MusicBrainz: {other}"),
+            ureq::Error::Status(code, _) => tf(Msg::ApiHttp, &[&"MusicBrainz", &code]),
+            other => tf(Msg::ApiCannotReach, &[&"MusicBrainz", &other]),
         })?;
     let mut body = String::new();
     resp.into_reader()
         .take(MAX_RESPONSE)
         .read_to_string(&mut body)
-        .map_err(|e| format!("Cannot read the MusicBrainz response: {e}"))?;
+        .map_err(|e| tf(Msg::ApiCannotRead, &[&"MusicBrainz", &e]))?;
     parse_search(&body)
 }
 
@@ -148,11 +150,11 @@ fn formats_of(release: &Value) -> String {
 
 /// Parses the JSON of a release search. Releases without an id or a title are skipped.
 pub fn parse_search(json: &str) -> Result<Vec<Candidate>, String> {
-    let v: Value = serde_json::from_str(json).map_err(|e| format!("Unexpected MusicBrainz response: {e}"))?;
+    let v: Value = serde_json::from_str(json).map_err(|e| tf(Msg::ApiUnexpected, &[&"MusicBrainz", &e]))?;
     let releases = v
         .get("releases")
         .and_then(Value::as_array)
-        .ok_or("Unexpected MusicBrainz response: no release list")?;
+        .ok_or_else(|| tf(Msg::ApiNoResultList, &[&"MusicBrainz"]))?;
     let mut out = Vec::new();
     for r in releases {
         let (Some(mbid), Some(title)) = (str_of(r, "id"), str_of(r, "title")) else { continue };
