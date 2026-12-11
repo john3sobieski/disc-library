@@ -1413,21 +1413,24 @@ fn card_ui(ui: &mut egui::Ui, row: &Row, cover: Vec2, compact: bool, accent: Col
             ui.spacing_mut().item_spacing.y = 4.0;
             cover_ui(ui, row, cover, accent);
             ui.add_space(4.0);
+
+            // Status gets its own line under the cover, so long labels never run into the price.
+            let pill = Pill::new(ui, d.status, pill_font, pill_pad);
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(cover.x, pill.size.y), Sense::hover());
+            pill.paint(ui, rect.left_top());
+
             let line = |text: RichText| egui::Label::new(text).wrap_mode(egui::TextWrapMode::Truncate);
             ui.add(line(RichText::new(&d.title).size(title_size).strong().color(Color32::WHITE)));
             // A non-breaking space keeps the height equal when there is no artist.
             let creator = d.creator.as_deref().unwrap_or("\u{A0}");
             ui.add(line(RichText::new(creator).size(creator_size).color(Color32::from_gray(170))));
-            ui.add_space(4.0);
+            ui.add_space(2.0);
 
-            // Status on the left, price on the right.
-            let pill = Pill::new(ui, d.status, pill_font, pill_pad);
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(cover.x, pill.size.y), Sense::hover());
-            pill.paint(ui, rect.left_top());
+            // Price on the last line. Without a price the line stays empty, so cards in a row keep one height.
+            let (price, color) = price_galley(ui, d, price_size);
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(cover.x, price.size().y), Sense::hover());
             if d.price_minor.is_some() {
-                let (price, color) = price_galley(ui, d, price_size);
-                let pos = Pos2::new(rect.right() - price.size().x, rect.center().y - price.size().y / 2.0);
-                ui.painter().galley(pos, price, color);
+                ui.painter().with_clip_rect(rect).galley(rect.left_top(), price, color);
             }
         });
     });
