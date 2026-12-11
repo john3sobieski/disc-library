@@ -1,47 +1,96 @@
-<p align="center"><img src="assets/logo.svg" width="112" alt="Stacklog logo"></p>
+<p align="center"><img src="assets/logo.svg" width="112" alt="Logotipo de Stacklog"></p>
 
 <h1 align="center">Stacklog</h1>
 
-[English](README.md) | [Русский](README.ru.md) | Español | [Deutsch](README.de.md) | [Français](README.fr.md)
+<p align="center">Un catálogo rápido de tu colección física que funciona sin conexión: CD, DVD / Blu-ray y libros.</p>
 
-Catálogo de escritorio de una colección personal de soportes físicos: CD (música), DVD/Blu-ray (películas) y libros.
-Lleva el control de lo que ya tienes y de una lista de deseos, con precios, enlaces a tiendas y portadas.
+<p align="center"><a href="README.md">English</a> | <a href="README.ru.md">Русский</a> | Español | <a href="README.de.md">Deutsch</a> | <a href="README.fr.md">Français</a></p>
 
-Estado: desarrollo temprano.
+<p align="center"><a href="../../releases/latest"><b>Descargar la última versión</b></a></p>
 
-Los elementos se pueden rellenar en línea: la música desde MusicBrainz (por código de barras o título) con la portada del Cover Art Archive, las películas y series desde TMDB (necesita tu propia clave API gratuita) y los libros desde Open Library (por ISBN o título, sin clave). La entrada manual siempre funciona.
+---
 
-La lista admite búsqueda y ordenación, y el botón «Gastos» muestra cuánto dinero se ha gastado por categoría (por moneda, sin conversión).
+Stacklog lleva la cuenta de lo que ya tienes en la estantería y de lo que aún quieres comprar, con precios, enlaces a tiendas y portadas grandes. Todo se queda en tu ordenador: sin cuenta, sin nube, sin anuncios.
 
-Atajos: Ctrl+N añade un elemento, Ctrl+F salta a la búsqueda y Esc cierra una ventana. La lista puede verse amplia o compacta, y las opciones de vista se recuerdan.
+## Funciones
 
-El menú «Copia de seguridad» exporta toda la biblioteca (con las portadas) a un único archivo ZIP y la importa de nuevo. La importación solo añade elementos y omite los que ya están en la biblioteca.
+**Colección**
+- Tres secciones que funcionan igual: **CD** (música), **DVD / Blu-ray / 4K UHD** (películas y series) y **libros** (tapa dura, tapa blanda).
+- Cada elemento está en **Tengo** o en **Deseados**, con precio, moneda, enlace a la tienda, código de barras o ISBN, año, sello / estudio / editorial y notas.
+- Portadas desde un archivo o una URL (PNG, JPEG), guardadas localmente para verlas sin conexión.
 
-La interfaz está disponible en inglés, ruso, español, alemán y francés. Elige el idioma en el desplegable de la esquina superior derecha; la elección se recuerda. En el primer arranque la aplicación usa el idioma elegido en el instalador o, si no hay ninguno (por ejemplo, con el exe portátil), inglés. Los textos están en `src/i18n.rs`. El aviso de atribución de TMDB que aparece más abajo se mantiene en inglés a propósito.
+**Búsqueda automática**
+- Música de **MusicBrainz** por código de barras o título, con la portada del **Cover Art Archive**.
+- Películas y series de **TMDB** por título (necesitas tu propia clave API gratuita).
+- Libros de **Open Library** por ISBN o por título y autor (sin clave).
+- Eliges la edición correcta entre los resultados con un clic. La entrada manual siempre funciona.
 
-Hecha con Rust y egui. Los datos se guardan en local con SQLite, por defecto junto al ejecutable (portátil). Un instalador puede indicar a la aplicación otra carpeta de datos, la moneda predeterminada y el idioma mediante un archivo `install.ini` situado junto al ejecutable.
+**Navegación**
+- **Lista** con portadas grandes o **cuadrícula** de portadas, en modo **amplio** o **compacto**.
+- Búsqueda por título, artista / director / autor, sello, código de barras / ISBN y notas.
+- Orden por fecha de alta, título, precio o año. Filtro: Todos / Tengo / Deseados.
 
-## Compilación
+**Dinero**
+- La ventana **«Gastos»** muestra cuánto se ha ido en cada sección y en toda la colección, además del coste total de la lista de deseados.
+- Varias monedas a la vez, sin mezclarlas ni convertirlas. Los elementos sin precio se cuentan aparte, para que los totales no parezcan más exactos de lo que son.
+
+**Copia de seguridad**
+- Exporta toda la biblioteca con portadas a un solo archivo ZIP e impórtala en cualquier ordenador.
+- La importación solo añade elementos y omite los que ya tienes, así que repetirla no hace daño.
+
+**Aspecto**
+- Tema negro puro OLED con colores de acento suaves para cada sección.
+- Cinco idiomas: English, Русский, Español, Deutsch, Français.
+- Recuerda la pestaña, el filtro, la vista, la densidad, el orden y el idioma.
+
+## Instalación
+
+En la página [Releases](../../releases/latest) hay dos archivos para Windows (x64):
+
+| Archivo | Qué es |
+|---|---|
+| `stacklog-v<versión>-windows-x64-setup.exe` | Instalador. No necesita permisos de administrador. Pregunta el idioma, la carpeta de datos (por defecto `Documentos\Stacklog`) y la moneda por defecto. Al desinstalar, tus datos no se borran. |
+| `stacklog-v<versión>-windows-x64.exe` | Versión portable. Ponla en cualquier carpeta: la biblioteca se guarda justo a su lado. |
+
+Los archivos no están firmados digitalmente, así que Windows SmartScreen puede avisar de un editor desconocido en el primer arranque.
+
+### Clave de TMDB (solo películas)
+
+La búsqueda de películas usa TMDB, que exige una clave API personal. Crea una cuenta gratuita en [themoviedb.org](https://www.themoviedb.org), solicita una clave API en los ajustes de la cuenta y pégala en Stacklog: abre el formulario de añadir en la pestaña DVD / BLU-RAY y pulsa **Clave API**. La clave se guarda solo en tu carpeta de datos (`settings.json`) y solo sale del ordenador en las peticiones a TMDB.
+
+## Atajos
+
+| Teclas | Acción |
+|---|---|
+| Ctrl+N | Añadir un elemento |
+| Ctrl+F | Ir a la búsqueda |
+| Esc o un clic fuera de la ventana | Cerrar la ventana abierta (sin guardar) |
+
+## Tus datos
+
+En la carpeta de datos están la biblioteca (`stacklog.db`, SQLite), la carpeta `covers` y `settings.json`. En la versión portable es la carpeta del exe; en la instalada, la carpeta elegida en el instalador. Para pasar a otro ordenador, usa **Copia de seguridad → Exportar** e **Importar**, o copia sin más la carpeta de datos.
+
+## Compilar desde el código fuente
 
     cargo run --release
 
-Los `.exe` para Windows los genera GitHub Actions. Cada compilación correcta de `main` se publica en la página de Releases como «Stacklog v<versión>» con dos archivos: el instalador (`...-setup.exe`) y el exe portátil. La versión se toma de `Cargo.toml` (x.y.z, opcionalmente con un sufijo como `-1`). Sube `version` allí para obtener un nuevo release; si se vuelve a subir la misma versión, se reemplaza el exe de ese release.
+Las compilaciones para Windows salen de GitHub Actions: cada compilación correcta de `main` se publica como versión «Stacklog v<versión>», con la versión tomada de `Cargo.toml` (`x.y.z`, opcionalmente con un sufijo como `-1`). Volver a subir la misma versión reemplaza los archivos de esa publicación.
 
-## Instalador
-
-`installer/stacklog.iss` es un script de Inno Setup 6. Instala solo para el usuario actual (sin permisos de administrador) y pregunta el idioma (inglés, ruso, español, alemán o francés), la carpeta de datos y la moneda predeterminada, que escribe en `install.ini`. Al desinstalar nunca se borra la carpeta de datos.
+El instalador es un script de Inno Setup 6:
 
     cargo build --release
     iscc /DAppVersion=0.1.9 /DAppNumVersion=0.1.9 installer\stacklog.iss
 
-El instalador se genera en `dist\`.
+El instalador se genera en `dist\`. Los textos de la interfaz están en `src/i18n.rs`.
+
+Hecho con Rust, [egui](https://github.com/emilk/egui) y SQLite.
 
 ## Licencia
 
-[PolyForm Noncommercial License 1.0.0](LICENSE). Gratuita para uso personal y otros usos no comerciales; el uso comercial requiere un permiso aparte del autor. Es una licencia de código disponible (source-available), no de código abierto.
+[PolyForm Noncommercial License 1.0.0](LICENSE.md). Gratis para uso personal y otros usos no comerciales; el uso comercial requiere un permiso aparte del autor. Es una licencia de código disponible (source-available), no de código abierto.
 
 ## Créditos
 
 This product uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.
 
-Los datos y las portadas de los libros proceden de [Open Library](https://openlibrary.org).
+Datos musicales de [MusicBrainz](https://musicbrainz.org), portadas del [Cover Art Archive](https://coverartarchive.org). Los datos y portadas de libros proceden de [Open Library](https://openlibrary.org).

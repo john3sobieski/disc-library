@@ -143,8 +143,8 @@ pub fn window_header(ui: &mut egui::Ui, title: &str, accent: Color32) -> bool {
     closed
 }
 
-/// Dims everything below the title bar and swallows clicks there, so only the open window reacts.
-pub fn modal_backdrop(ctx: &egui::Context, top: f32) {
+/// Dims everything below the title bar and swallows clicks there. True if the dimmed area was clicked.
+pub fn modal_backdrop(ctx: &egui::Context, top: f32) -> bool {
     let screen = ctx.screen_rect();
     let size = Vec2::new(screen.width(), (screen.height() - top).max(0.0));
     egui::Area::new(egui::Id::new("modal_backdrop"))
@@ -152,7 +152,9 @@ pub fn modal_backdrop(ctx: &egui::Context, top: f32) {
         .fixed_pos(Pos2::new(0.0, top))
         .interactable(true)
         .show(ctx, |ui| {
-            let (rect, _) = ui.allocate_exact_size(size, Sense::click_and_drag());
+            let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
             ui.painter().rect_filled(rect, 0, Color32::from_black_alpha(170));
-        });
+            resp.clicked()
+        })
+        .inner
 }

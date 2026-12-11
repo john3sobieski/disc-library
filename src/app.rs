@@ -404,11 +404,16 @@ impl LibraryApp {
             self.open_form(Form::new(self.tab));
         }
         if esc {
-            if self.form.as_ref().is_some_and(|f| !f.busy) {
-                self.form = None;
-            } else if self.form.is_none() && self.stats_open {
-                self.stats_open = false;
-            }
+            self.close_modal();
+        }
+    }
+
+    /// Closes the open window (Esc or a click outside it). The form stays open while a cover downloads.
+    fn close_modal(&mut self) {
+        if self.form.as_ref().is_some_and(|f| !f.busy) {
+            self.form = None;
+        } else if self.form.is_none() && self.stats_open {
+            self.stats_open = false;
         }
     }
 
@@ -1167,7 +1172,11 @@ impl eframe::App for LibraryApp {
             self.list_ui(ui);
         });
         if self.form.is_some() || self.stats_open {
-            theme::modal_backdrop(ctx, chrome::TITLE_H);
+            // A click outside an open drop-down only closes the drop-down, as with Esc.
+            let popup_open = ctx.memory(|m| m.any_popup_open());
+            if theme::modal_backdrop(ctx, chrome::TITLE_H) && !popup_open {
+                self.close_modal();
+            }
         }
         self.form_window(ctx);
         self.stats_window(ctx);
