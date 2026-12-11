@@ -12,6 +12,9 @@
 
 Stacklog lleva la cuenta de lo que ya tienes en la estantería y de lo que aún quieres comprar, con precios, enlaces a tiendas y portadas grandes. Todo se queda en tu ordenador: sin cuenta, sin nube, sin anuncios.
 
+<p align="center"><img src="assets/screenshots/list.png" alt="Lista de libros con portadas grandes, precios y estado"></p>
+<p align="center"><img src="assets/screenshots/grid-spent.png" width="49%" alt="Vista de cuadrícula con la ventana de gastos"> <img src="assets/screenshots/edit.png" width="49%" alt="Formulario de edición con búsqueda en Open Library"></p>
+
 ## Funciones
 
 **Colección**

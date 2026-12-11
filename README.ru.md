@@ -12,6 +12,9 @@
 
 Stacklog ведёт учёт того, что уже стоит на полке, и того, что хочется купить: с ценами, ссылками на магазины и крупными обложками. Всё хранится у вас на компьютере: без аккаунта, без облака, без рекламы.
 
+<p align="center"><img src="assets/screenshots/list.png" alt="Список книг с крупными обложками, ценами и статусом"></p>
+<p align="center"><img src="assets/screenshots/grid-spent.png" width="49%" alt="Сетка обложек и окно «Траты»"> <img src="assets/screenshots/edit.png" width="49%" alt="Форма редактирования с поиском в Open Library"></p>
+
 ## Возможности
 
 **Коллекция**

@@ -12,6 +12,9 @@
 
 Stacklog garde la trace de ce qui est déjà sur vos étagères et de ce que vous voulez encore acheter, avec les prix, les liens vers les boutiques et de grandes jaquettes. Tout reste sur votre ordinateur : pas de compte, pas de cloud, pas de publicité.
 
+<p align="center"><img src="assets/screenshots/list.png" alt="Liste de livres avec grandes jaquettes, prix et statut"></p>
+<p align="center"><img src="assets/screenshots/grid-spent.png" width="49%" alt="Vue en grille avec la fenêtre des dépenses"> <img src="assets/screenshots/edit.png" width="49%" alt="Formulaire de modification avec recherche Open Library"></p>
+
 ## Fonctionnalités
 
 **Collection**

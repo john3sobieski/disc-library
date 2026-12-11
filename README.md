@@ -12,6 +12,9 @@
 
 Stacklog keeps track of what is already on your shelf and what you still want to buy, with prices, store links and big cover art. Everything stays on your computer: no account, no cloud, no ads.
 
+<p align="center"><img src="assets/screenshots/list.png" alt="Book list with large covers, prices and status"></p>
+<p align="center"><img src="assets/screenshots/grid-spent.png" width="49%" alt="Grid view with the Money spent window"> <img src="assets/screenshots/edit.png" width="49%" alt="Edit form with Open Library lookup"></p>
+
 ## Features
 
 **Collection**

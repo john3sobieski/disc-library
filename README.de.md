@@ -12,6 +12,9 @@
 
 Stacklog behält im Blick, was schon im Regal steht und was du noch kaufen willst, mit Preisen, Shop-Links und großen Covern. Alles bleibt auf deinem Computer: kein Konto, keine Cloud, keine Werbung.
 
+<p align="center"><img src="assets/screenshots/list.png" alt="Bücherliste mit großen Covern, Preisen und Status"></p>
+<p align="center"><img src="assets/screenshots/grid-spent.png" width="49%" alt="Rasteransicht mit dem Fenster „Ausgaben“"> <img src="assets/screenshots/edit.png" width="49%" alt="Bearbeitungsformular mit Suche in Open Library"></p>
+
 ## Funktionen
 
 **Sammlung**
