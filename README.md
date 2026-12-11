@@ -1,4 +1,6 @@
-# Disc Library
+<p align="center"><img src="assets/logo.svg" width="112" alt="Stacklog logo"></p>
+
+<h1 align="center">Stacklog</h1>
 
 English | [Русский](README.ru.md) | [Español](README.es.md) | [Deutsch](README.de.md) | [Français](README.fr.md)
 
@@ -23,16 +25,20 @@ Built with Rust and egui. Data is stored locally in SQLite, by default next to t
 
     cargo run --release
 
-Windows `.exe` builds are produced by GitHub Actions. Every successful build of `main` is published on the Releases page as "Disc Library v<version>" with two files: the setup (`...-setup.exe`) and the portable exe. The version is taken from `Cargo.toml` (x.y.z, optionally with a suffix like `-1`). Bump `version` there to get a new release; pushing the same version again replaces the exe in that release.
+Windows `.exe` builds are produced by GitHub Actions. Every successful build of `main` is published on the Releases page as "Stacklog v<version>" with two files: the setup (`...-setup.exe`) and the portable exe. The version is taken from `Cargo.toml` (x.y.z, optionally with a suffix like `-1`). Bump `version` there to get a new release; pushing the same version again replaces the exe in that release.
 
 ## Installer
 
-`installer/disc-library.iss` is an Inno Setup 6 script. It installs for the current user only (no admin rights) and asks for the language (English, Russian, Spanish, German or French), the data folder and the default currency, which it writes to `install.ini`. Uninstalling never deletes the data folder.
+`installer/stacklog.iss` is an Inno Setup 6 script. It installs for the current user only (no admin rights) and asks for the language (English, Russian, Spanish, German or French), the data folder and the default currency, which it writes to `install.ini`. Uninstalling never deletes the data folder.
 
     cargo build --release
-    iscc /DAppVersion=0.1.9 /DAppNumVersion=0.1.9 installer\disc-library.iss
+    iscc /DAppVersion=0.1.9 /DAppNumVersion=0.1.9 installer\stacklog.iss
 
 The setup file is written to `dist\`.
+
+## License
+
+[PolyForm Noncommercial License 1.0.0](LICENSE). Free for personal and other noncommercial use; commercial use needs separate permission from the author. This is a source-available license, not an open-source one.
 
 ## Credits
 

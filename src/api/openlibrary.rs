@@ -135,7 +135,7 @@ pub fn search(query: &Query) -> Result<Vec<Candidate>, String> {
     let agent = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(15))
         .user_agent(concat!(
-            "disc-library/",
+            "stacklog/",
             env!("CARGO_PKG_VERSION"),
             " ( https://github.com/john3sobieski )"
         ))

@@ -85,7 +85,7 @@ pub fn not_found() -> String {
 pub fn download(url: &str) -> Result<String, String> {
     let agent = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(20))
-        .user_agent("disc-library/0.1")
+        .user_agent("stacklog/0.1")
         .build();
     let resp = agent.get(url.trim()).call().map_err(|e| match e {
         ureq::Error::Status(404, _) => not_found(),
@@ -143,7 +143,7 @@ mod tests {
 
     #[test]
     fn stores_with_unique_names() {
-        let dir = std::env::temp_dir().join("disc-library-test-covers");
+        let dir = std::env::temp_dir().join("stacklog-test-covers");
         let a = store_bytes_in(&dir, PNG).unwrap();
         let b = store_bytes_in(&dir, PNG).unwrap();
         assert_ne!(a, b);

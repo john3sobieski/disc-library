@@ -723,18 +723,18 @@ messages! {
         "Impossible d'ouvrir le fichier : {0}"
     ],
     BkNotZip => [
-        "This is not a Disc Library backup (not a ZIP archive)",
-        "Это не резервная копия Disc Library (это не ZIP-архив)",
-        "Esto no es una copia de Disc Library (no es un archivo ZIP)",
-        "Das ist keine Disc-Library-Sicherung (kein ZIP-Archiv)",
-        "Ce n'est pas une sauvegarde de Disc Library (pas une archive ZIP)"
+        "This is not a Stacklog backup (not a ZIP archive)",
+        "Это не резервная копия Stacklog (это не ZIP-архив)",
+        "Esto no es una copia de Stacklog (no es un archivo ZIP)",
+        "Das ist keine Stacklog-Sicherung (kein ZIP-Archiv)",
+        "Ce n'est pas une sauvegarde de Stacklog (pas une archive ZIP)"
     ],
     BkJsonMissing => [
-        "This is not a Disc Library backup ({0} is missing)",
-        "Это не резервная копия Disc Library (нет файла {0})",
-        "Esto no es una copia de Disc Library (falta {0})",
-        "Das ist keine Disc-Library-Sicherung ({0} fehlt)",
-        "Ce n'est pas une sauvegarde de Disc Library ({0} est manquant)"
+        "This is not a Stacklog backup ({0} is missing)",
+        "Это не резервная копия Stacklog (нет файла {0})",
+        "Esto no es una copia de Stacklog (falta {0})",
+        "Das ist keine Stacklog-Sicherung ({0} fehlt)",
+        "Ce n'est pas une sauvegarde de Stacklog ({0} est manquant)"
     ],
     BkCannotReadJson => [
         "Cannot read {0}: {1}",
@@ -758,11 +758,11 @@ messages! {
         "{0} est endommagé : {1}"
     ],
     BkNotBackup => [
-        "This is not a Disc Library backup",
-        "Это не резервная копия Disc Library",
-        "Esto no es una copia de Disc Library",
-        "Das ist keine Disc-Library-Sicherung",
-        "Ce n'est pas une sauvegarde de Disc Library"
+        "This is not a Stacklog backup",
+        "Это не резервная копия Stacklog",
+        "Esto no es una copia de Stacklog",
+        "Das ist keine Stacklog-Sicherung",
+        "Ce n'est pas une sauvegarde de Stacklog"
     ],
     BkNewer => [
         "This backup was made by a newer version of the app. Update the app first",

@@ -1,4 +1,6 @@
-# Disc Library
+<p align="center"><img src="assets/logo.svg" width="112" alt="Stacklog logo"></p>
+
+<h1 align="center">Stacklog</h1>
 
 [English](README.md) | [Русский](README.ru.md) | [Español](README.es.md) | Deutsch | [Français](README.fr.md)
 
@@ -23,16 +25,20 @@ Gebaut mit Rust und egui. Die Daten liegen lokal in SQLite, standardmäßig nebe
 
     cargo run --release
 
-Die Windows-`.exe` baut GitHub Actions. Jeder erfolgreiche Build von `main` wird auf der Releases-Seite als „Disc Library v<Version>“ mit zwei Dateien veröffentlicht: dem Setup (`...-setup.exe`) und der portablen exe. Die Version stammt aus `Cargo.toml` (x.y.z, optional mit Suffix wie `-1`). Erhöhe dort `version`, um ein neues Release zu bekommen; ein erneuter Push derselben Version ersetzt die exe in diesem Release.
+Die Windows-`.exe` baut GitHub Actions. Jeder erfolgreiche Build von `main` wird auf der Releases-Seite als „Stacklog v<Version>“ mit zwei Dateien veröffentlicht: dem Setup (`...-setup.exe`) und der portablen exe. Die Version stammt aus `Cargo.toml` (x.y.z, optional mit Suffix wie `-1`). Erhöhe dort `version`, um ein neues Release zu bekommen; ein erneuter Push derselben Version ersetzt die exe in diesem Release.
 
 ## Installer
 
-`installer/disc-library.iss` ist ein Inno-Setup-6-Skript. Es installiert nur für den aktuellen Benutzer (ohne Administratorrechte) und fragt nach der Sprache (Englisch, Russisch, Spanisch, Deutsch oder Französisch), dem Datenordner und der Standardwährung, die es in `install.ini` schreibt. Beim Deinstallieren wird der Datenordner nie gelöscht.
+`installer/stacklog.iss` ist ein Inno-Setup-6-Skript. Es installiert nur für den aktuellen Benutzer (ohne Administratorrechte) und fragt nach der Sprache (Englisch, Russisch, Spanisch, Deutsch oder Französisch), dem Datenordner und der Standardwährung, die es in `install.ini` schreibt. Beim Deinstallieren wird der Datenordner nie gelöscht.
 
     cargo build --release
-    iscc /DAppVersion=0.1.9 /DAppNumVersion=0.1.9 installer\disc-library.iss
+    iscc /DAppVersion=0.1.9 /DAppNumVersion=0.1.9 installer\stacklog.iss
 
 Die Setup-Datei landet in `dist\`.
+
+## Lizenz
+
+[PolyForm Noncommercial License 1.0.0](LICENSE). Kostenlos für private und andere nichtkommerzielle Nutzung; für kommerzielle Nutzung ist eine gesonderte Erlaubnis des Autors nötig. Das ist eine Source-available-Lizenz, keine Open-Source-Lizenz.
 
 ## Danksagung
 

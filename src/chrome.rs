@@ -9,6 +9,23 @@ use eframe::egui::{
 use crate::theme::{outline, paint_cross, TEXT_DIM};
 
 pub const TITLE_H: f32 = 38.0;
+
+/// The logo bars on a 256-unit grid: x, y, width, height, corner radius, colour.
+/// Mirrors assets/make_icons.py (the colours are the tab accents).
+const LOGO_BARS: [(f32, f32, f32, f32, u8, Color32); 3] = [
+    (84.0, 45.0, 112.0, 34.0, 10, Color32::from_rgb(145, 125, 210)),
+    (52.0, 91.0, 128.0, 46.0, 12, Color32::from_rgb(80, 165, 175)),
+    (60.0, 149.0, 144.0, 62.0, 14, Color32::from_rgb(205, 140, 85)),
+];
+
+/// Draws the logo into a square `rect`.
+fn paint_logo(p: &egui::Painter, rect: Rect) {
+    let k = rect.width() / 256.0;
+    for (x, y, w, h, r, color) in LOGO_BARS {
+        let bar = Rect::from_min_size(rect.min + Vec2::new(x, y) * k, Vec2::new(w, h) * k);
+        p.rect_filled(bar, (f32::from(r) * k).round() as u8, color);
+    }
+}
 const BUTTON_W: f32 = 46.0;
 const EDGE: f32 = 5.0;
 
@@ -17,7 +34,7 @@ fn is_maximized(ctx: &egui::Context) -> bool {
 }
 
 /// The title bar panel. Add it before any other panel.
-pub fn title_bar(ctx: &egui::Context, accent: Color32) {
+pub fn title_bar(ctx: &egui::Context) {
     let frame = egui::Frame::new().fill(Color32::BLACK).stroke(egui::Stroke::NONE);
     egui::TopBottomPanel::top("title_bar").exact_height(TITLE_H).frame(frame).show(ctx, |ui| {
         let bar = ui.max_rect();
@@ -31,12 +48,12 @@ pub fn title_bar(ctx: &egui::Context, accent: Color32) {
 
         let p = ui.painter();
         p.hline(bar.x_range(), bar.bottom() - 0.5, outline(Color32::from_gray(30)));
-        let logo = Rect::from_center_size(Pos2::new(bar.left() + 22.0, bar.center().y), Vec2::splat(12.0));
-        p.rect_filled(logo, 3, accent);
+        let logo = Rect::from_center_size(Pos2::new(bar.left() + 24.0, bar.center().y), Vec2::splat(22.0));
+        paint_logo(p, logo);
         p.text(
-            Pos2::new(bar.left() + 38.0, bar.center().y),
+            Pos2::new(bar.left() + 44.0, bar.center().y),
             egui::Align2::LEFT_CENTER,
-            "DISC LIBRARY",
+            "STACKLOG",
             egui::FontId::proportional(14.0),
             Color32::from_gray(200),
         );

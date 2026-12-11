@@ -80,7 +80,7 @@ pub fn search(key: &str, title: &str) -> Result<Vec<Candidate>, String> {
     if !is_valid_key(key) {
         return Err(tr(Msg::TmdbKeyInvalid).into());
     }
-    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).user_agent("disc-library").build();
+    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).user_agent("stacklog").build();
     let mut req = agent.get(SEARCH_URL).query("query", title).query("include_adult", "false");
     req = if is_token(key) {
         req.set("Authorization", &format!("Bearer {key}"))

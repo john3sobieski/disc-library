@@ -419,7 +419,7 @@ mod tests {
 
     #[test]
     fn file_database_persists_between_opens() {
-        let path = std::env::temp_dir().join(format!("disc_library_test_{}.db", std::process::id()));
+        let path = std::env::temp_dir().join(format!("stacklog_test_{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let id = Database::open(&path).unwrap().insert(&full_item()).unwrap();
         let item = Database::open(&path).unwrap().get(id).unwrap().unwrap();

@@ -14,7 +14,9 @@ use crate::covers;
 use crate::i18n::{tf, tr, Msg};
 use crate::models::{Category, Format, Item, ItemData, Status};
 
-const APP_ID: &str = "disc-library";
+const APP_ID: &str = "stacklog";
+/// Value written by versions before the rename. Such backups still import.
+const LEGACY_APP_ID: &str = "disc-library";
 /// Bump when the file layout changes; older files must stay importable.
 const FORMAT_VERSION: i64 = 1;
 const JSON_NAME: &str = "items.json";
@@ -165,7 +167,7 @@ pub fn plan_import(path: &Path, existing: &[Item], covers_dir: &Path) -> Result<
         return Err(tf(Msg::BkJsonTooLarge, &[&JSON_NAME]));
     }
     let doc: Value = serde_json::from_slice(&json_bytes).map_err(|e| tf(Msg::BkJsonDamaged, &[&JSON_NAME, &e]))?;
-    if doc.get("app").and_then(Value::as_str) != Some(APP_ID) {
+    if !matches!(doc.get("app").and_then(Value::as_str), Some(APP_ID | LEGACY_APP_ID)) {
         return Err(tr(Msg::BkNotBackup).into());
     }
     match doc.get("format_version").and_then(Value::as_i64) {
@@ -307,7 +309,7 @@ mod tests {
     const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
 
     fn fresh_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("disc-library-test-backup-{name}"));
+        let dir = std::env::temp_dir().join(format!("stacklog-test-backup-{name}"));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -423,7 +425,7 @@ mod tests {
         assert!(plan_import(&other_app, &[], &c).is_err());
 
         let newer = dir.join("d.zip");
-        make_zip(&newer, &[(JSON_NAME, br#"{"app":"disc-library","format_version":99,"items":[]}"#)]);
+        make_zip(&newer, &[(JSON_NAME, br#"{"app":"stacklog","format_version":99,"items":[]}"#)]);
         assert!(plan_import(&newer, &[], &c).unwrap_err().contains("newer"));
 
         let broken = dir.join("e.zip");

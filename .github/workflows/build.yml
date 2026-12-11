@@ -34,8 +34,8 @@ jobs:
         run: cargo test --release
       - uses: actions/upload-artifact@v4
         with:
-          name: disc-library
-          path: target/release/disc-library.exe
+          name: stacklog
+          path: target/release/stacklog.exe
       # Inno Setup 6 may be missing on the runner image, so it is installed (pinned) when needed.
       - name: Install Inno Setup
         run: |
@@ -51,11 +51,11 @@ jobs:
           "ISCC=$iscc" >> $env:GITHUB_ENV
       - name: Build installer
         run: |
-          & $env:ISCC "/DAppVersion=${{ steps.version.outputs.version }}" "/DAppNumVersion=${{ steps.version.outputs.numeric }}" installer\disc-library.iss
+          & $env:ISCC "/DAppVersion=${{ steps.version.outputs.version }}" "/DAppNumVersion=${{ steps.version.outputs.numeric }}" installer\stacklog.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
-          name: disc-library-setup
+          name: stacklog-setup
           path: dist/*.exe
           if-no-files-found: error
       # Cargo.lock is created by the build if missing; upload it so it can be committed.
@@ -66,7 +66,7 @@ jobs:
           path: Cargo.lock
           if-no-files-found: warn
 
-  # Publishes the exe and the installer as a GitHub Release named "Disc Library v<version>".
+  # Publishes the exe and the installer as a GitHub Release named "Stacklog v<version>".
   release:
     needs: build-windows
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -80,11 +80,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: disc-library
+          name: stacklog
           path: dist
       - uses: actions/download-artifact@v4
         with:
-          name: disc-library-setup
+          name: stacklog-setup
           path: dist
       - name: Publish release
         env:
@@ -93,10 +93,10 @@ jobs:
         run: |
           set -euo pipefail
           TAG="v${VERSION}"
-          TITLE="Disc Library ${TAG}"
-          EXE="dist/disc-library-${TAG}-windows-x64.exe"
-          SETUP="dist/disc-library-${TAG}-windows-x64-setup.exe"
-          mv dist/disc-library.exe "$EXE"
+          TITLE="Stacklog ${TAG}"
+          EXE="dist/stacklog-${TAG}-windows-x64.exe"
+          SETUP="dist/stacklog-${TAG}-windows-x64-setup.exe"
+          mv dist/stacklog.exe "$EXE"
           test -f "$SETUP" || { echo "Installer $SETUP not found" >&2; ls -l dist >&2; exit 1; }
           NOTES="Windows build of commit ${GITHUB_SHA}. Setup file installs the app, the plain exe is portable."
           if gh release view "$TAG" >/dev/null 2>&1; then

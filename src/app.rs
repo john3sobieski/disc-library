@@ -467,7 +467,7 @@ impl LibraryApp {
                 return;
             }
         };
-        let name = format!("disc-library-backup-{}.zip", &now[..10]);
+        let name = format!("stacklog-backup-{}.zip", &now[..10]);
         let Some(mut path) =
             rfd::FileDialog::new().set_file_name(name).add_filter(tr(Msg::FilterBackupZip), &["zip"]).save_file()
         else {
@@ -1156,7 +1156,7 @@ impl eframe::App for LibraryApp {
             ctx.set_visuals(theme::visuals(accent));
             self.applied_accent = accent;
         }
-        chrome::title_bar(ctx, accent);
+        chrome::title_bar(ctx);
         let panel = egui::Frame::new().fill(Color32::BLACK).inner_margin(16);
         egui::CentralPanel::default().frame(panel).show(ctx, |ui| {
             self.tabs_ui(ui);

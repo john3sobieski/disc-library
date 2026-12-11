@@ -2,7 +2,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-const DB_FILE: &str = "disc-library.db";
+const DB_FILE: &str = "stacklog.db";
+/// Name used before the app was renamed. Such a file is renamed to `DB_FILE` on start.
+const LEGACY_DB_FILE: &str = "disc-library.db";
 const COVERS_DIR: &str = "covers";
 const SETTINGS_FILE: &str = "settings.json";
 const TMDB_KEY_FIELD: &str = "tmdb_api_key";
@@ -77,7 +79,18 @@ pub fn data_dir() -> &'static Path {
 }
 
 pub fn db_path() -> PathBuf {
-    data_dir().join(DB_FILE)
+    resolve_db(&data_dir())
+}
+
+/// `stacklog.db` in `dir`. A library left under the old name is renamed first, so no data is lost;
+/// if the rename fails, the old file keeps being used.
+fn resolve_db(dir: &Path) -> PathBuf {
+    let new = dir.join(DB_FILE);
+    let old = dir.join(LEGACY_DB_FILE);
+    if !new.exists() && old.exists() && fs::rename(&old, &new).is_err() {
+        return old;
+    }
+    new
 }
 
 pub fn covers_dir() -> PathBuf {
@@ -145,7 +158,7 @@ mod tests {
 
     #[test]
     fn key_round_trip_keeps_other_settings() {
-        let dir = std::env::temp_dir().join("disc-library-test-settings");
+        let dir = std::env::temp_dir().join("stacklog-test-settings");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("settings.json");
@@ -159,7 +172,7 @@ mod tests {
 
     #[test]
     fn values_are_written_without_touching_the_key() {
-        let dir = std::env::temp_dir().join("disc-library-test-settings-values");
+        let dir = std::env::temp_dir().join("stacklog-test-settings-values");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("settings.json");
@@ -187,5 +200,24 @@ mod tests {
     fn install_file_ignores_relative_paths_and_junk() {
         assert_eq!(parse_install("data_dir=relative\\folder\ncurrency=\nno equals sign\n"), InstallConfig::default());
         assert_eq!(parse_install(""), InstallConfig::default());
+    }
+
+    #[test]
+    fn old_database_name_is_migrated() {
+        let dir = std::env::temp_dir().join("stacklog-test-legacy-db");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // Nothing there yet: the new name is used.
+        assert_eq!(resolve_db(&dir), dir.join("stacklog.db"));
+        // A library under the old name is renamed and its content kept.
+        fs::write(dir.join("disc-library.db"), b"old data").unwrap();
+        assert_eq!(resolve_db(&dir), dir.join("stacklog.db"));
+        assert!(!dir.join("disc-library.db").exists());
+        assert_eq!(fs::read(dir.join("stacklog.db")).unwrap(), b"old data");
+        // Both exist: the new one wins and the old one is left alone.
+        fs::write(dir.join("disc-library.db"), b"other").unwrap();
+        assert_eq!(resolve_db(&dir), dir.join("stacklog.db"));
+        assert_eq!(fs::read(dir.join("stacklog.db")).unwrap(), b"old data");
+        let _ = fs::remove_dir_all(&dir);
     }
 }
